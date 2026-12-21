@@ -194,10 +194,11 @@ namespace Reflex.Port.Platform
         }
 
         /// macOS: Mono writes mono_crash.*.json into the working directory ("/" from Finder: read-only). The player's working
-        /// directory becomes the log folder, unless the command line passes a relative path that exists.
+        /// directory becomes the log folder, unless the command line passes a relative path that exists. Linux the same (the working
+        /// directory is wherever the launcher or the shell was).
         static void MoveWorkingDirectory()
         {
-            if (!Mac) return;
+            if (!Mac && Application.platform != RuntimePlatform.LinuxPlayer) return;
             try
             {
                 string cwd = Directory.GetCurrentDirectory();

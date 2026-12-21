@@ -2,8 +2,8 @@
 // a photographer's settings:
 //   CAMERA     FREE / ORBIT, FIELD OF VIEW, ROLL, SUBJECT (the rider the orbit and the focus follow)
 //   LENS       FOCUS (OFF / AUTO on the rider / MANUAL), FOCUS DISTANCE, APERTURE (f/1.2 .. f/16: the cinematic pass's bokeh depth of
-//              field, ReflexReplay.Cinematic.cs), MOTION BLUR (the shutter, up to 1/20 s)
-//   COLOUR     FILTER (black & white, noir, sepia, vivid, warm, cool, cinematic, faded film, sunset, bleach, retro), EXPOSURE,
+//              field, ReflexReplay.Cinematic.cs), MOTION BLUR (the shutter, OFF or 1/2000 .. 1/20 s in third stops)
+//   COLOUR     (on the replay too)  FILTER (black & white, noir, sepia, vivid, warm, cool, cinematic, faded film, sunset, bleach, retro), FILTER STRENGTH, EXPOSURE,
 //              CONTRAST, SATURATION, TEMPERATURE, TINT
 //   EFFECTS    LENS EFFECTS (flare, dirt, a subtle lens look), VIGNETTE, FILM GRAIN, CHROMATIC ABERRATION (the cinematic pass), GLOW (bloom)
 //   FRAME      ASPECT (the shot cropped to it, the screen masked), GRID, LOGO (the OPEN REFLEX logo: OFF / BOTTOM RIGHT / BOTTOM LEFT
@@ -40,6 +40,8 @@ namespace Reflex.Port.Replay
             public float focusDistance = 20f;
             public int aperture = 4;         // index into Apertures (f/4: the rider sharp, the background soft)
             public int filter;
+            /// FILTER STRENGTH: how much of the filter's look (0 none .. 1 the full look; issue #135).
+            public float filterStrength = 1f;
             public float exposure, contrast, saturation, temperature, tint;
             public float vignette, grain, chromatic, glow;
             /// CINEMATIC (ReflexReplay.Cinematic.cs): MOTION BLUR is the shutter time as a share of 1/20 s (0 off); LENS EFFECTS adds the lens
@@ -59,7 +61,7 @@ namespace Reflex.Port.Replay
 
             public void ResetLook()
             {
-                roll = 0f; focus = 1; focusDistance = 20f; aperture = 4; filter = 0;
+                roll = 0f; focus = 1; focusDistance = 20f; aperture = 4; filter = 0; filterStrength = 1f;
                 exposure = contrast = saturation = temperature = tint = 0f;
                 vignette = grain = chromatic = glow = 0f;
                 motionBlur = 0f; lens = true;
@@ -69,7 +71,7 @@ namespace Reflex.Port.Replay
 
             /// Something only the post-processing volume can show.
             /// (the depth of field, vignette, grain and chromatic aberration sliders are the cinematic pass's: ReflexCinematic.cs)
-            public bool NeedsPost => filter != 0 || exposure != 0f || contrast != 0f || saturation != 0f || temperature != 0f || tint != 0f || glow > 0f;
+            public bool NeedsPost => filter != 0 && filterStrength > 0.001f || exposure != 0f || contrast != 0f || saturation != 0f || temperature != 0f || tint != 0f || glow > 0f;
         }
 
         public static readonly float[] Apertures = { 1.2f, 1.4f, 2f, 2.8f, 4f, 5.6f, 8f, 11f, 16f };
@@ -188,6 +190,14 @@ namespace Reflex.Port.Replay
 
         void PhotoOpen() => EnsureVolume();
 
+        /// The replay's FILTER (the dock's chip, F / Shift+F): PHOTO MODE's filter, the next / previous one.
+        public void CycleFilter(int d)
+        {
+            int n = FilterNames.Length;
+            Photo.filter = ((Photo.filter + d) % n + n) % n;
+            if (Photo.filter != 0 && Photo.filterStrength < 0.05f) Photo.filterStrength = 1f;   // (a filter chosen is seen)
+        }
+
         void PhotoClose()
         {
             if (volume) volume.enabled = false;
@@ -205,12 +215,13 @@ namespace Reflex.Port.Replay
             if (LastPhoto) Destroy(LastPhoto);
         }
 
-        /// Each viewer frame: the URP volume (colour: filter, exposure, white balance, glow) from the settings. The depth of field, motion
-        /// blur and the lens effects are the cinematic pass's (ReflexReplay.Cinematic.cs / Rendering/ReflexCinematic.cs), not URP's.
+        /// Each viewer frame: the URP volume (colour: filter, exposure, white balance, glow) from the settings, on both faces (issue #135: the
+        /// replay plays with PHOTO MODE's colour too; its dock's FILTER chip / F sets the filter). The depth of field, motion blur and the lens
+        /// effects are the cinematic pass's (ReflexReplay.Cinematic.cs / Rendering/ReflexCinematic.cs), not URP's.
         void PhotoFrame()
         {
             EnsureVolume();
-            bool want = PostAvailable && Face == View.Photo && Photo.NeedsPost;
+            bool want = PostAvailable && Photo.NeedsPost;
             SetPost(want);
             Set(dof.mode, DepthOfFieldMode.Off);
             if (want) Grade(Photo);
@@ -220,13 +231,26 @@ namespace Reflex.Port.Replay
         struct Look
         {
             public float exposure, contrast, saturation, temperature, tint, vignette, grain, chromatic, fadeLift;
+            public float strength;   // (the sepia mix and the split toning: how much of them)
             public bool sepia, split;
             public Color filter;
         }
 
+        /// The filter's look at strength k (0 .. 1: every change it makes scaled toward neutral).
+        static Look FilterLook(int f, float k)
+        {
+            var l = FilterLook(f);
+            k = Mathf.Clamp01(k);
+            l.exposure *= k; l.contrast *= k; l.saturation *= k; l.temperature *= k; l.tint *= k;
+            l.vignette *= k; l.grain *= k; l.chromatic *= k; l.fadeLift *= k;
+            l.filter = Color.Lerp(Color.white, l.filter, k);
+            l.strength = k;
+            return l;
+        }
+
         static Look FilterLook(int f)
         {
-            var l = new Look { filter = Color.white };
+            var l = new Look { filter = Color.white, strength = 1f };
             switch (f)
             {
                 case 1: l.saturation = -100f; l.contrast = 12f; break;                                                                 // BLACK & WHITE
@@ -247,7 +271,7 @@ namespace Reflex.Port.Replay
         /// The colour and effects of the settings (null: neutral, only the depth of field).
         void Grade(PhotoSettings p)
         {
-            var f = FilterLook(p != null ? p.filter : 0);
+            var f = FilterLook(p != null ? p.filter : 0, p != null ? p.filterStrength : 1f);
             float exposure = (p?.exposure ?? 0f) + f.exposure, contrast = (p?.contrast ?? 0f) + f.contrast, saturation = (p?.saturation ?? 0f) + f.saturation;
             float temperature = (p?.temperature ?? 0f) + f.temperature, tint = (p?.tint ?? 0f) + f.tint;
             Set(ca.postExposure, exposure);
@@ -262,20 +286,16 @@ namespace Reflex.Port.Replay
             Set(grainFx.intensity, g); Set(grainFx.type, FilmGrainLookup.Medium3); Set(grainFx.response, 0.75f);
             Set(chroma.intensity, Mathf.Clamp01(f.chromatic));
             Set(bloom.intensity, (p?.glow ?? 0f) * 1.5f); Set(bloom.threshold, 0.9f);
-            if (f.sepia)
-            {
-                Set(mixer.redOutRedIn, 39.3f); Set(mixer.redOutGreenIn, 76.9f); Set(mixer.redOutBlueIn, 18.9f);
-                Set(mixer.greenOutRedIn, 34.9f); Set(mixer.greenOutGreenIn, 68.6f); Set(mixer.greenOutBlueIn, 16.8f);
-                Set(mixer.blueOutRedIn, 27.2f); Set(mixer.blueOutGreenIn, 53.4f); Set(mixer.blueOutBlueIn, 13.1f);
-            }
-            else
-            {
-                Set(mixer.redOutRedIn, 100f); Set(mixer.redOutGreenIn, 0f); Set(mixer.redOutBlueIn, 0f);
-                Set(mixer.greenOutRedIn, 0f); Set(mixer.greenOutGreenIn, 100f); Set(mixer.greenOutBlueIn, 0f);
-                Set(mixer.blueOutRedIn, 0f); Set(mixer.blueOutGreenIn, 0f); Set(mixer.blueOutBlueIn, 100f);
-            }
-            if (f.split) { Set(split.shadows, new Color(0.18f, 0.55f, 0.6f)); Set(split.highlights, new Color(1f, 0.62f, 0.3f)); Set(split.balance, -10f); }
-            else { Set(split.shadows, Color.grey); Set(split.highlights, Color.grey); Set(split.balance, 0f); }
+            // the sepia mix: the identity blended toward it by the strength
+            float sp = f.sepia ? f.strength : 0f;
+            float M(float id, float sep) => Mathf.Lerp(id, sep, sp);
+            Set(mixer.redOutRedIn, M(100f, 39.3f)); Set(mixer.redOutGreenIn, M(0f, 76.9f)); Set(mixer.redOutBlueIn, M(0f, 18.9f));
+            Set(mixer.greenOutRedIn, M(0f, 34.9f)); Set(mixer.greenOutGreenIn, M(100f, 68.6f)); Set(mixer.greenOutBlueIn, M(0f, 16.8f));
+            Set(mixer.blueOutRedIn, M(0f, 27.2f)); Set(mixer.blueOutGreenIn, M(0f, 53.4f)); Set(mixer.blueOutBlueIn, M(100f, 13.1f));
+            float st = f.split ? f.strength : 0f;
+            Set(split.shadows, Color.Lerp(Color.grey, new Color(0.18f, 0.55f, 0.6f), st));
+            Set(split.highlights, Color.Lerp(Color.grey, new Color(1f, 0.62f, 0.3f), st));
+            Set(split.balance, -10f * st);
             Set(lgg.lift, new Vector4(1f, 1f, 1f, f.fadeLift));
             Set(lgg.gamma, new Vector4(1f, 1f, 1f, 0f));
             Set(lgg.gain, new Vector4(1f, 1f, 1f, 0f));

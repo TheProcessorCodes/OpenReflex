@@ -101,7 +101,7 @@ namespace Reflex.Port.OriginalWorld
 
         void Update()
         {
-            if (runtime && (runtime.OwnMenuActive || runtime.racePause && runtime.racePause.OwnsInput)) return;
+            if (runtime && ((runtime.OwnMenuActive && !OriginalNoclip.Active) || (runtime.racePause && runtime.racePause.OwnsInput))) return;
             if (runtime && !pages) pages = OriginalEventIntro.For(runtime);
             if (IsOpen && legend != null) { float dt = Time.unscaledDeltaTime; legend.Tick(dt); tree.Tick(dt); }
             if (pendingOpen) { TickPendingOpen(); return; }
@@ -117,7 +117,7 @@ namespace Reflex.Port.OriginalWorld
             if (IsOpen && canvas && canvas.enabled == Reflex.Port.Options.ReflexOptions.IsOpen) { canvas.enabled = !Reflex.Port.Options.ReflexOptions.IsOpen; if (canvas.enabled) RefreshExtras(); }   // the full options pages over it
             if (!IsOpen)
             {
-                if (openKey && !OriginalOnboardAdjust.KeyboardCaptured && !optionsOpen && !OriginalPostRace.Active && !GameOwnsPause(runtime) && Allowed()) Open();   // no pause page while the post-race pages are up
+                if (openKey && !OriginalOnboardAdjust.KeyboardCaptured && !optionsOpen && !OriginalPostRace.Active && !GameOwnsPause(runtime) && (Allowed() || OriginalNoclip.Active)) Open();   // no pause page while the post-race pages are up
                 return;
             }
             if (optionsOpen) return;   // the options panel (from OPTIONS) has the keyboard; closing it returns here
@@ -154,7 +154,7 @@ namespace Reflex.Port.OriginalWorld
         // MXUIManager_OnPauseRequest: App.AllowPause (the Event Intro / Outro pages turn it off), no pause over the rules popup
         bool Allowed()
         {
-            if (pages && !pages.PauseAllowed) return false;
+            if (pages && !pages.PauseAllowed && !OriginalNoclip.Active) return false;
             if (runtime && runtime.postChallenge && runtime.postChallenge.Active) return false;   // PostChallengePopup:Start App.AllowPause( FALSE )
             // a mode the owned pause page covers (OwnRacePause): it opens in its own windows (the countdown, the event in progress), not this page
             if (runtime && runtime.racePause && !(runtime.EventIdentity?.StartsWith("Tutorial/", StringComparison.Ordinal) ?? false) && !Reflex.Port.Content.ReflexGarage.TestDrive.Active
@@ -176,7 +176,7 @@ namespace Reflex.Port.OriginalWorld
             if (runtime && runtime.racePause && runtime.racePause.CanOpen) { runtime.racePause.Open(); return; }
             if (IsOpen || pendingOpen) return;
             if (runtime && runtime.loadArena) { runtime.loadArena.PauseRequest(); return; }   // the test-ride arena while an event loads: START (OpenFrontEnd/OpenLoadArena.cs)
-            if (runtime && runtime.testRide) { runtime.testRide.Open(); return; }   // the open core's TEST RIDE: its own pause page (OpenFrontEnd/OpenTestRide.cs)
+            if (runtime && runtime.testRide) { runtime.testRide.PauseRequest(); return; }   // the open core's TEST RIDE: pause ends it, back to the garage (OpenFrontEnd/OpenTestRide.cs)
             if (Reflex.Port.Content.ReflexGarage.TestDrive.Active) { QuitToFrontEnd(); return; }   // WP-G: a test drive's pause request ends it (MXUIManager_OnPauseRequest 00598e40)
             if (!canvas && !Build()) return;
             var sim = runtime ? runtime.Simulation : null;
@@ -377,7 +377,7 @@ namespace Reflex.Port.OriginalWorld
             Add(() => "CAMERA: " + Reflex.Port.Options.ReflexClientLive.CameraName, d => Reflex.Port.Options.ReflexClientLive.CycleCamera(d),
                 () => { Reflex.Port.Options.ReflexClientLive.CycleCamera(1); RefreshExtras(); });
             Add(() => "HUD: " + Reflex.Port.Options.ReflexSettings.HudStyleNames[(int)Reflex.Port.Options.ReflexSettings.HudStyle], d => ToggleHudStyle(), () => { ToggleHudStyle(); RefreshExtras(); });
-            Add(() => "ALL OPTIONS", null, () => Reflex.Port.Options.ReflexOptions.Open(Reflex.Port.Options.ReflexOptions.Controls));
+            Add(() => "ALL OPTIONS", null, () => Reflex.Port.Options.ReflexOptions.OpenRemembered());
             // REPLAY / PHOTO MODE (Reflex.Port.Replay.ReflexReplay, w-replayphoto2): the viewer over this page, back here when it closes
             if (extraRows.Count >= 5 && Reflex.Port.Replay.ReflexReplay.Offered(runtime))
             {

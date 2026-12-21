@@ -19,6 +19,7 @@
 #include "loop_player.h"
 #include "vehicle_atv_leaves.h"
 #include "vehicle_atv_telemetry.h"
+#include "phys_studio.h"
 
 /* 00637ee0 WreckChecker_TypeClass (ECX = wreck type - 1, 0..0x22; RET 0; EAX): the rider's reaction class of a wreck type (the
  * original's jump table 0x637f50). */
@@ -220,6 +221,18 @@ void rx_world_wreck_checker_update(rx_addr checker, float dt) {
     {
         static const uint8_t dst[18] = {0x54, 0x64, 0x50, 0x6c, 0x60, 0x70, 0x4c, 0x7c, 0x5c, 0x78, 0x44, 0x68, 0x40, 0x30, 0x1c, 0x24, 0x20, 0x2c};
         for (uint32_t i = 0; i < 18; i++) SF32(P, dst[i], phys_mul(F32(th, 0x18 + 4 * i), speed_scale));
+        if (g_rx_ps_wreck_on) {   /* PHYSICS STUDIO CRASHES (port addition, phys_studio.h): a group's sensitivity divides its thresholds */
+            static const uint8_t group[18] = {RX_PS_WRECK_PITCH, RX_PS_WRECK_PITCH, RX_PS_WRECK_PITCH, RX_PS_WRECK_PITCH,
+                                              RX_PS_WRECK_ROLL, RX_PS_WRECK_ROLL, RX_PS_WRECK_ROLL, RX_PS_WRECK_ROLL,
+                                              RX_PS_WRECK_YAW, RX_PS_WRECK_YAW, RX_PS_WRECK_YAW, RX_PS_WRECK_YAW,
+                                              RX_PS_WRECK_IMPACT, RX_PS_WRECK_IMPACT, RX_PS_WRECK_IMPACT, RX_PS_WRECK_IMPACT,
+                                              RX_PS_WRECK_IMPACT, RX_PS_WRECK_IMPACT};
+            for (uint32_t i = 0; i < 18; i++) {
+                const float s = rx_ps_wreck(group[i], veh);
+                if (s <= 0.0f) SF32(P, dst[i], F32(P, dst[i]) * 1.0e6f);   /* 0: never (out of every measure's reach) */
+                else if (s != 1.0f) SF32(P, dst[i], F32(P, dst[i]) / s);
+            }
+        }
     }
     veh = U32(checker, 8);
     SF32(P, 0x18, vehicle_rate(veh, 0xe4, 0, WCTX(.eax = U32(veh, 0), .edx = U32(U32(veh, 0), 0xe4), .ebx = checker, .esi = th, .edi = 0x17)));
@@ -323,6 +336,12 @@ chosen:
             else if (impact > F32(th, 0x14)) SU32(P, 0x30, U32(P, 0x30) - 1);
         }
         veh = U32(checker, 8);
+        /* REFLEX SAVE OFF (port addition, phys_studio.h): a wreck the rider could have saved does not start; the rider rides on */
+        if (g_rx_ps_wreck_on && weight > 9.99999975e-06f && rx_reflex_save_off(veh)) goto done;
+        if (g_rx_ps_wreck_on) {   /* PHYSICS STUDIO CRASHES: the reflex save's window (the wreck's weight) scaled; 0 = the fall at once */
+            const float r = rx_ps_wreck(RX_PS_WRECK_REFLEX, veh);
+            if (r != 1.0f) { weight = weight * r; SF32(P, 0x34, weight); }
+        }
         if (9.99999975e-06f /* 0x9774a4 */ >= weight) {
             rider_start_wreck(U32(veh, 0x190), cls, P + 0x30, type);
             rider_fall(U32(U32(checker, 8), 0x190), type);

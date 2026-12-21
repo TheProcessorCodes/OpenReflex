@@ -51,6 +51,14 @@ void rx_event_ui_snapshot(rx_addr a, rx_event_ui_state* out) {
         if (vt == 0x00943554 || vt == 0x00944a74) at = 0x13e640;
         else if (vt == 0x00943c14) at = 0x13e618;
         else if (vt == 0x009442cc) at = 0x13e5f8;
+        /* RESTORED CONTENT (championship weekend): the race championship classes, so a weekend's stage ends on the owned results
+         * page as a single race does (unknown, it fell to the original's page). The intro and the practice run the race stub's Post
+         * (00568da0 / 00568d50 -> 00569a90): the same field. The heat, the LCQ (0057c010) and the main event (0057e6b0) have a Post
+         * update of their own that never runs that machine (+0x13e640 stays 0 from the Post enter): it raises "Show Activity Results"
+         * from its first frame and plays no scenario, which is the results sub-state. The Waypoint and Freestyle championship classes
+         * are left unknown: not seen in a weekend with this. */
+        else if (vt == 0x00943654 || vt == 0x00943754) at = 0x13e640;
+        else if (vt == 0x00943854 || vt == 0x00943954 || vt == 0x00943a54) { out->post_state = 2; out->known |= RX_EVENT_UI_POST_STATE; }
         if (at) { out->post_state = I32(a, at); out->known |= RX_EVENT_UI_POST_STATE; }
     }
     /* UI manager+28c alone cannot prove page ownership/initialized AllowPause.

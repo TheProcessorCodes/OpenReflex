@@ -68,7 +68,7 @@ namespace Reflex.Port.RxCore.Tests
         public void OverlayEditsAndRepeatedTogglesNeverChangeCareerBytesOrSelections()
         {
             byte[] career = File.ReadAllBytes(PathOf("CareerFilePath"));
-            Assert.IsTrue((bool)Call("SetUnlockEverything", true));
+            Assert.IsTrue((bool)Call("SetUnlockEverything", true), (string)core.GetProperty("Error").GetValue(null));
             object p = Call("Capture");
             Assert.AreEqual(7, Cell(p, "PlayerRider", "LastEquippedVehicle"));
             Assert.AreEqual(42, Cell(p, "PlayerRecords", "TotalEvents"));
@@ -92,6 +92,46 @@ namespace Reflex.Port.RxCore.Tests
             Assert.AreEqual(201, Cell(p, "PlayerRiderGear", "RiderGearId"));
             CollectionAssert.AreEqual(career, File.ReadAllBytes(PathOf("CareerFilePath")));
             Assert.IsFalse(File.Exists(PathOf("CareerFilePath") + ".bak"), "Even a backup rewrite would indicate touching career");
+        }
+
+        // A tester's report (2026-12-06): gear of two packs that were taken out of the Database folder again locked the garage with
+        // "Duplicate rider gear slot".
+        [Test]
+        public void PiecesOfARemovedPackShowStockAndComeBackWithThePack()
+        {
+            catalog["RiderGear"].Add(Row(("RiderGearId", 300), ("RiderGearTypeId", 3), ("StoreAssetId", 1004)));
+            catalog["RiderGear"].Add(Row(("RiderGearId", 322), ("RiderGearTypeId", 11), ("StoreAssetId", 1004)));
+            catalog["VehiclePart"].Add(Row(("VehiclePartId", 102), ("VehiclePartTypeId", 2)));
+            catalog["VehicleModelParts"].Add(Row(("VehicleModelId", 10), ("VehiclePartId", 102), ("Default", 1), ("StoreAssetId", 1000)));
+            var saved = catalog.Where(x => x.Key.StartsWith("Player", StringComparison.Ordinal)).ToDictionary(x => x.Key, x => x.Value);
+            saved["PlayerRiderGear"] = new[] { 200, 900, 901 }.Select(id => Row(("RiderGearId", id))).ToList();
+            saved["PlayerVehicleParts"] = new[] { 100, 950 }.Select(id => Row(("PlayerVehicleId", 7), ("VehiclePartId", id))).ToList();
+            File.WriteAllText(PathOf("CareerFilePath"), JsonUtility.ToJson(Call("Encode", Call("FromRows", saved)), true));
+            Add("PlayerRiderGear", Row(("RiderGearId", 200)), Row(("RiderGearId", 300)));   // the starter outfit
+            byte[] career = File.ReadAllBytes(PathOf("CareerFilePath"));
+
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex(@"^\[Garage\] .*rider gear 900 -> 300, rider gear 901 -> 322, vehicle 7 part 950 -> 102$"));
+            Assert.IsTrue((bool)Call("Open"), (string)core.GetProperty("Error").GetValue(null));
+            object p = Call("Capture");
+            Assert.AreEqual(200, Cell(p, "PlayerRiderGear", "RiderGearId", 0));
+            Assert.AreEqual(300, Cell(p, "PlayerRiderGear", "RiderGearId", 1), "the starter outfit's piece of a slot the rider has nothing in");
+            Assert.AreEqual(322, Cell(p, "PlayerRiderGear", "RiderGearId", 2), "then no neck brace");
+            Assert.AreEqual(100, Cell(p, "PlayerVehicleParts", "VehiclePartId", 0));
+            Assert.AreEqual(102, Cell(p, "PlayerVehicleParts", "VehiclePartId", 1), "the model's default part of the empty slot");
+            CollectionAssert.AreEqual(career, File.ReadAllBytes(PathOf("CareerFilePath")), "Opening does not rewrite the saved choice");
+            Assert.IsTrue((bool)Call("Command", "save"), "the garage takes changes again: " + (string)core.GetProperty("Error").GetValue(null));
+
+            // the packs back in the install: the pieces nobody changed are worn again
+            Call("Close");
+            File.WriteAllBytes(PathOf("CareerFilePath"), career);
+            Add("RiderGear", catalog["RiderGear"].Concat(new[] { Row(("RiderGearId", 900), ("RiderGearTypeId", 3), ("StoreAssetId", 1004)), Row(("RiderGearId", 901), ("RiderGearTypeId", 4), ("StoreAssetId", 1004)) }).ToArray());
+            Add("VehiclePart", catalog["VehiclePart"].Concat(new[] { Row(("VehiclePartId", 950), ("VehiclePartTypeId", 2)) }).ToArray());
+            Add("VehicleModelParts", catalog["VehicleModelParts"].Concat(new[] { Row(("VehicleModelId", 10), ("VehiclePartId", 950), ("Default", 0), ("StoreAssetId", 1000)) }).ToArray());
+            Assert.IsTrue((bool)Call("Open"), (string)core.GetProperty("Error").GetValue(null));
+            p = Call("Capture");
+            Assert.AreEqual(900, Cell(p, "PlayerRiderGear", "RiderGearId", 1));
+            Assert.AreEqual(901, Cell(p, "PlayerRiderGear", "RiderGearId", 2));
+            Assert.AreEqual(950, Cell(p, "PlayerVehicleParts", "VehiclePartId", 1));
         }
 
         [Test]

@@ -1,11 +1,11 @@
 // TEST ONLY: the last PARTIAL rows of the feature audit (w-partials), each from the product's own code:
 //   partials-career-reel     F14   the career's results page with HIGHLIGHT REEL (OwnCareerPanels), the pad journey: down, A (the reel alone), B (back on it), up, A (CONTINUE)
 //   partials-vehicles        F02   the Free Ride pause's VEHICLE LIST: MY RIDES, Y (north) to PRO RIDERS, a pro's confirmation, B, Y back
-//   partials-trick-preview   D14   the MOTOCARD's TRICK LIBRARY with the live preview: the frames of a stunt (a sweep of FrameMode), A plays it on the pad
+//   partials-trick-preview   D14   the MOTOCARD's TRICK LIBRARY with the live preview: the frames of some stunts, A plays one on the pad
 //   partials-original-hud    HUD   the ORIGINAL HUD's Hit Discovery counter: "n/m" on a find, gone after 3 s
 //   partials-narration       C08/A11 the Career Welcome and the first-run Motocard welcome ask their narration, stopped when the page goes
 //   partials-alive           the GAME LIBRARY's ALIVE LEVELS page with 26 levels: the button row stays inside the panel
-// Env: PARTIALS_MODES (default "0,1,2": the FrameModes of the sweep), PARTIALS_STUNTS (default "BarHop_Air,Superman_Air").
+// Env: PARTIALS_STUNTS (default "BarHop_Air,Superman_Air,HartAttack_Air,UpCan_L_Air": the last two had the vehicle thrown about under the rider, issue 93).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -189,29 +189,24 @@ namespace Reflex.Port.Showcase
             yield return new WaitForSecondsRealtime(0.6f);
             Debug.Log(Tag + "trick preview ready: " + p.Setup + ", built in " + p.LastBuildMs.ToString("F0") + " ms, flipped " + p.Flipped + ", frames drawn " + p.Frames);
             yield return UiShowcase.Shot("partials-trick-page");
-            // the frames of a stunt, by the vehicle clip's frame mapping (the picture's own render texture, 640 x 480)
-            var modes = (Environment.GetEnvironmentVariable("PARTIALS_MODES") ?? "0,1,2").Split(',').Select(int.Parse).ToArray();
-            var stunts = (Environment.GetEnvironmentVariable("PARTIALS_STUNTS") ?? "BarHop_Air,Superman_Air").Split(',');
+            // the frames of some stunts (the picture's own render texture, 640 x 480)
+            var stunts = (Environment.GetEnvironmentVariable("PARTIALS_STUNTS") ?? "BarHop_Air,Superman_Air,HartAttack_Air,UpCan_L_Air").Split(',');
             var times = new[] { 0f, 0.5f, 0.83f, 1.4f, 2.5f, 3.3f };
             OpenStuntPreview.Manual = true;
-            foreach (int mode in modes)
+            foreach (var stunt in stunts)
             {
-                OpenStuntPreview.FrameMode = mode;
-                foreach (var stunt in stunts)
+                if (!p.SetStunt(stunt)) { Debug.Log(Tag + "no performance for " + stunt); continue; }
+                float len = p.Anim.Length();
+                Debug.Log(Tag + stunt + " (" + (p.Atv ? "ATV" : "MX") + ") length " + len.ToString("F2") + " s, " + p.Anim.blocks.Count + " clips: " + string.Join(", ", p.Anim.blocks.Select(b => b.name)));
+                foreach (float t in times)
                 {
-                    if (!p.SetStunt(stunt)) { Debug.Log(Tag + "no performance for " + stunt); continue; }
-                    float len = p.Anim.Length();
-                    Debug.Log(Tag + stunt + " (" + (p.Atv ? "ATV" : "MX") + ") length " + len.ToString("F2") + " s, " + p.Anim.blocks.Count + " clips: " + string.Join(", ", p.Anim.blocks.Select(b => b.name + (b.vehicle != null ? "+v" : ""))));
-                    foreach (float t in times)
-                    {
-                        if (t > len + 0.05f) continue;
-                        p.Seek(t);
-                        yield return null;
-                        Save(p.Texture, "partials-trick-" + stunt + "-m" + mode + "-t" + (int)(t * 100), p.Flipped);
-                    }
+                    if (t > len + 0.05f) continue;
+                    p.Seek(t);
+                    yield return null;
+                    Save(p.Texture, "partials-trick-" + stunt + "-t" + (int)(t * 100), p.Flipped);
                 }
             }
-            OpenStuntPreview.Manual = false; OpenStuntPreview.FrameMode = modes[0];
+            OpenStuntPreview.Manual = false;
             // the page itself: a physics trick (no animation), then a trick played with the pad
             var scroll = shell.Layer.Q<ScrollView>();
             string[] names = shell.Layer.Query<VisualElement>(className: "mc-trick").ToList().Select(e => e.name).ToArray();

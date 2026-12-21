@@ -5,6 +5,8 @@
 //   VEHICLE   the nine vehicle classes, by group or by search: a bar + the number per value, left / right step it, ENTER types an
 //             exact value, the alt button (Y / F) puts back the file's value; changed values are marked; reset the group / vehicle / all
 //   TERRAIN   the six grip materials (00461680) and the four drag materials (00461760), and who the grip table applies to
+//   CRASHES   (issue 157) how easily a hard landing, a tip or riding sideways throws the rider (the wreck checker's thresholds), and the
+//             reflex save's window (0 = off), each in percent of the original's
 // The side panel names the focused value: the file's value, the bounds, the unit, the scope (only the local player's vehicle unless the
 // config says otherwise). The config applies from the next event (the core sets it at the parameter files' load point); a changed config
 // keeps no offline records for that event, and the race HUD / pause show PHYSICS MODIFIED.
@@ -21,7 +23,7 @@ namespace Reflex.Port.OpenFrontEnd
 {
     public sealed partial class OpenShell
     {
-        static readonly string[] PsTabs = { "CONFIGS", "VEHICLE", "TERRAIN" };
+        static readonly string[] PsTabs = { "CONFIGS", "VEHICLE", "TERRAIN", "CRASHES" };
         const string PsClassKey = "Physics.StudioClass", PsGroupKey = "Physics.StudioGroup";
         static readonly Color PsAccent = new Color(0.886f, 0.675f, 0.251f);
 
@@ -46,7 +48,7 @@ namespace Reflex.Port.OpenFrontEnd
             SetBackground(null);
             var uss = Resources.Load<StyleSheet>(OuUi.ResourceRoot + "OuGarage");
             if (uss && !Root.styleSheets.Contains(uss)) Root.styleSheets.Add(uss);
-            OuTheme.Header(_layer, "PHYSICS STUDIO", "EVERY VEHICLE VALUE · TERRAIN GRIP · CONFIGS · SHARE");
+            OuTheme.Header(_layer, "PHYSICS STUDIO", "EVERY VEHICLE VALUE · TERRAIN GRIP · CRASHES · CONFIGS · SHARE");
             _psCat = PhysicsCatalog.Get();
             if (_psCat == null)
             {
@@ -122,7 +124,7 @@ namespace Reflex.Port.OpenFrontEnd
 
         void PsHints()
         {
-            if (_psTab == 1 || _psTab == 2) Hints((OuUi.KeySubmit, "TYPE VALUE"), ("←→", "ADJUST"), (OuUi.KeyAlt, "RESET VALUE"), (OuUi.KeyTabs, "PAGE"), (OuUi.KeyCancel, "BACK"));
+            if (_psTab >= 1) Hints((OuUi.KeySubmit, "TYPE VALUE"), ("←→", "ADJUST"), (OuUi.KeyAlt, "RESET VALUE"), (OuUi.KeyTabs, "PAGE"), (OuUi.KeyCancel, "BACK"));
             else Hints((OuUi.KeySubmit, "SELECT"), (OuUi.KeyTabs, "PAGE"), (OuUi.KeyCancel, "BACK"));
         }
 
@@ -147,7 +149,8 @@ namespace Reflex.Port.OpenFrontEnd
             _psRows.Clear(); _psRefresh.Clear(); _psResetOf.Clear();
             if (_psTab == 0) PsConfigsPage();
             else if (_psTab == 1) PsVehiclePage();
-            else PsTerrainPage();
+            else if (_psTab == 2) PsTerrainPage();
+            else PsCrashesPage();
             PsSubLine(); PsHints();
             var first = OuUi.FirstItem(_psRows);
             _nav.DefaultItem = () => OuUi.FirstItem(_psRows);
@@ -161,6 +164,23 @@ namespace Reflex.Port.OpenFrontEnd
             var b = OuUi.Button(label, "mxa-secondary mxa-library-action", submit, _psRows);
             b.name = name; b.style.marginTop = 4;
             if (help != null) b.RegisterCallback<FocusInEvent>(_ => PsHelp(label, help));
+            return b;
+        }
+
+        /// (issue #22) A RESET row asks first, as DELETE does: the first press arms it ("PRESS AGAIN TO RESET"), the second resets the config in
+        /// the editor (SAVE keeps it, as every other change here).
+        VisualElement PsResetButton(string label, string name, Action reset, string help = null)
+        {
+            string key = "reset:" + name;
+            VisualElement b = null;
+            b = PsButton(label, name, () =>
+            {
+                var l = b.Q<Label>() ?? b as Label;
+                if (_psArmed != key) { _psArmed = key; if (l != null) l.text = "PRESS AGAIN TO " + label; PsStatus("PRESS AGAIN TO " + label + " TO THE ORIGINAL VALUES"); return; }
+                _psArmed = null; if (l != null) l.text = label;
+                reset();
+            }, help);
+            b.RegisterCallback<FocusOutEvent>(_ => { if (_psArmed == key) { _psArmed = null; var l = b.Q<Label>() ?? b as Label; if (l != null) l.text = label; } });
             return b;
         }
 
@@ -343,10 +363,10 @@ namespace Reflex.Port.OpenFrontEnd
             if (n == 0) OuUi.Text("NO VALUES MATCH", "mxa-note", _psRows);
             OuTheme.Section(_psRows, "RESET");
             if (_psGroup >= 0 && q.Length == 0)
-                PsButton("RESET " + PhysicsCatalog.Groups[_psGroup] + " (" + cls.label + ")", "ps-reset-group", () => { PsResetWhere(k => k[0] == cls.id && cls.parms.Any(p => p.name == k[1] && p.group == PhysicsCatalog.Groups[_psGroup])); PsStatus("GROUP RESET TO THE ORIGINAL VALUES"); });
-            PsButton("RESET " + cls.label, "ps-reset-class", () => { PsResetWhere(k => k[0] == cls.id); PsStatus(cls.label + " RESET TO THE ORIGINAL VALUES"); });
-            PsButton("RESET EVERYTHING", "ps-reset-all", () => { _psWork.values.Clear(); _psWork.grip.Clear(); _psWork.drag.Clear(); PsChanged(); PsStatus("EVERY VALUE IS THE ORIGINAL'S"); },
-                     "Every vehicle value and the terrain table back to the original's (the config then changes nothing).");
+                PsResetButton("RESET " + PhysicsCatalog.Groups[_psGroup] + " (" + cls.label + ")", "ps-reset-group", () => { PsResetWhere(k => k[0] == cls.id && cls.parms.Any(p => p.name == k[1] && p.group == PhysicsCatalog.Groups[_psGroup])); PsStatus("GROUP RESET TO THE ORIGINAL VALUES"); });
+            PsResetButton("RESET " + cls.label, "ps-reset-class", () => { PsResetWhere(k => k[0] == cls.id); PsStatus(cls.label + " RESET TO THE ORIGINAL VALUES"); });
+            PsResetButton("RESET EVERYTHING", "ps-reset-all", () => { _psWork.values.Clear(); _psWork.grip.Clear(); _psWork.drag.Clear(); _psWork.crashes.Clear(); PsChanged(); PsStatus("EVERY VALUE IS THE ORIGINAL'S"); },
+                     "Every vehicle value, the terrain table and the crash values back to the original's (the config then changes nothing).");
         }
 
         VisualElement PsFirstValue() => _psRows.Query<VisualElement>(className: "ps-value-row").First();
@@ -492,7 +512,58 @@ namespace Reflex.Port.OpenFrontEnd
                          mat.label, $"The drag factor of terrain material layer 1. FILE VALUE {Num(mat.def)}. It is global: every rider on that ground.");
             }
             OuTheme.Section(_psRows, "RESET");
-            PsButton("RESET THE TERRAIN TABLES", "ps-reset-terrain", () => { _psWork.grip.Clear(); _psWork.drag.Clear(); PsChanged(); PsStatus("TERRAIN TABLES RESET"); });
+            PsResetButton("RESET THE TERRAIN TABLES", "ps-reset-terrain", () => { _psWork.grip.Clear(); _psWork.drag.Clear(); PsChanged(); PsStatus("TERRAIN TABLES RESET"); });
+        }
+
+        // ------------------------------------------------------------------------------------------- CRASHES
+
+        /// (issue 157) The crash values as percent rows: 100 % is the original's. The config keeps the factor (1 = 100 %).
+        void PsCrashesPage()
+        {
+            OuTheme.Section(_psRows, "CRASHES");
+            if (_psCat.Crashes.Count == 0)
+            {
+                OuUi.Text("THIS CORE HAS NO CRASH VALUES: UPDATE OPEN REFLEX", "mxa-note", _psRows);
+                return;
+            }
+            var scope = OuUi.Toggle("CRASH VALUES FOR", () => _psWork.allVehicles, v => { _psWork.allVehicles = v; PsChanged(); }, _psRows, "EVERY RIDER", "MY RIDER ONLY");
+            scope.name = "ps-crash-all"; scope.AddToClassList("ou-ps-toggle");
+            scope.RegisterCallback<FocusInEvent>(_ => PsHelp("CRASH VALUES FOR", "MY RIDER ONLY (the default): the computer riders crash as in the original. EVERY RIDER: they get the same crash values. " +
+                                                                               "This is the VEHICLE page's VALUES FOR switch: one setting for both."));
+            OuUi.Text(PhysicsLibrary.CrashesNote, "mxa-note", _psRows);
+            foreach (var k in _psCat.Crashes)
+            {
+                var crash = k;
+                if (crash.id == PhysicsLibrary.SaveId)
+                {
+                    var trow = PhysicsLibrary.SaveToggleRow(_psRows, crash, "ps-v-crash-save", () => _psWork, PsChanged, out Action trefresh);
+                    trow.AddToClassList("ps-value-row");
+                    _psResetOf[trow] = () => { _psWork.crashes.Remove(crash.id); trefresh(); };
+                    _psRefresh.Add(trefresh);
+                    string thelp = crash.desc + "\nON is the original's. OFF also turns REFLEX SAVE TIME off (nothing left to time)." +
+                                   "\nFor bikes and ATVs, from the next event (in a race or Free Ride the live editor changes it at once). Never in the MotoSkills tutorials." +
+                                   "\nAny crash value changed: no lap or run is kept.";
+                    trow.RegisterCallback<FocusInEvent>(_ => PsHelp(crash.label, thelp));
+                    continue;
+                }
+                bool reflex = crash.id == "reflex";
+                int min = Mathf.RoundToInt(crash.min * 100f), max = Mathf.RoundToInt(crash.max * 100f), def = Mathf.RoundToInt(crash.def * 100f);
+                string help = crash.desc + "\n" + (reflex ? "100 % is the original's time (about a second); at 0 % a wreck throws the rider at once. To ride on instead, turn REFLEX SAVE off."
+                                                           : "100 % is the original's. Above 100 % the rider is thrown sooner, below 100 % later, 0 % never.") +
+                              "\nLeft / right: steps of 10  ·  ENTER: type any whole number of " + min + " .. " + max + "  ·  " + OuUi.KeyAlt + ": the original's." +
+                              "\nFor bikes and ATVs, from the next event (in a race or Free Ride the live editor changes it at once). Never in the MotoSkills tutorials." +
+                              "\nAny crash value changed: no lap or run is kept.";
+                var row = PhysicsLibrary.PercentRow(_psRows, crash.label, "ps-v-crash-" + crash.id, min, max, def,
+                    () => Mathf.RoundToInt((_psWork.crashes.TryGetValue(crash.id, out float v) ? v : crash.def) * 100f),
+                    pct => { if (pct == def) _psWork.crashes.Remove(crash.id); else _psWork.crashes[crash.id] = pct / 100f; },
+                    PsChanged, out Action refresh);
+                row.AddToClassList("ps-value-row");
+                _psResetOf[row] = () => { _psWork.crashes.Remove(crash.id); refresh(); };
+                _psRefresh.Add(refresh);
+                row.RegisterCallback<FocusInEvent>(_ => PsHelp(crash.label, help));
+            }
+            OuTheme.Section(_psRows, "RESET");
+            PsResetButton("RESET THE CRASH VALUES", "ps-reset-crashes", () => { _psWork.crashes.Clear(); PsChanged(); PsStatus("CRASH VALUES RESET"); });
         }
     }
 }

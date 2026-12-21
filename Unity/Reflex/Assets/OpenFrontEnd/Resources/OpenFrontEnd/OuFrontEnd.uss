@@ -481,13 +481,42 @@
     color: rgba(255, 255, 255, 0.82);
 }
 
+/* (w-lan) ONLINE and LAN share one row of the rows' 600 px: ONLINE ~80 %, LAN the ~20 % on its right */
+.ou-hub-split {
+    flex-direction: row;
+    width: 600px;
+    flex-shrink: 0;
+}
+
+.ou-frontend .ou-hub-split > .ou-hub-button {
+    width: 476px;
+    margin-right: 8px;
+}
+
+.ou-frontend .ou-hub-split > .ou-hub-button.ou-hub-side {
+    width: 116px;
+    margin-right: 0;
+    padding-left: 0;
+    align-items: center;
+}
+
+/* (issue #52) PLAY: RACE and REPLAYS share one row; REPLAYS is a longer word than LAN, so its side is wider */
+.ou-frontend .ou-hub-split-wide > .ou-hub-button {
+    width: 380px;
+}
+
+.ou-frontend .ou-hub-split-wide > .ou-hub-button.ou-hub-side-wide {
+    width: 212px;
+}
+
 .ou-hub-small {
     flex-direction: row;
+    flex-wrap: wrap;   /* six chips (REPORT A BUG): a narrow window takes a second line instead of running off the column */
     margin: 26px 0 0 26px;
 }
 
 .ou-hub-small > .ou-chip {
-    margin: 0 10px 0 0;
+    margin: 0 10px 8px 0;
 }
 
 .ou-hub-right {
@@ -754,6 +783,64 @@
     align-items: flex-start;
     padding-right: 10px;
     padding-top: 6px;
+}
+
+/* the jump chips under the toolbar (MX vs ATV Untamed: one per section, a "#" link each); the section in view is marked */
+.ou-jump {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    margin: -4px 0 8px 0;
+}
+
+.ou-frontend .ou-jump > .ou-chip {
+    height: 32px;
+    padding: 0 12px;
+    margin: 0 6px 6px 0;
+}
+
+.ou-frontend .ou-jump > .ou-chip > .mxa-button-label {
+    font-size: 14px;
+}
+
+.ou-frontend .ou-jump > .ou-jump-on {
+    border-color: rgba(232, 28, 36, 0.6);
+}
+
+.ou-frontend.mxa-root .ou-jump > .ou-chip {
+    height: 34px;
+    padding: 0 12px;
+    margin: 0 6px 6px 0;
+    border-left-width: 4px;
+}
+
+.ou-frontend.mxa-root .ou-jump > .ou-chip > .mxa-button-label {
+    font-size: 17px;
+    letter-spacing: 1px;
+}
+
+.ou-frontend.mxa-root .ou-jump > .ou-jump-on {
+    border-left-color: var(--oc-orange);
+}
+
+.ou-frontend.mxa-root .ou-jump > .ou-jump-on > .mxa-button-label {
+    color: var(--oc-orange-hot);
+}
+
+.ou-frontend.mxa-root .ou-jump > .ou-chip:focus > .mxa-button-label {
+    color: var(--oc-ink);
+}
+
+/* a section heading across the card list (MX vs ATV Untamed: one per event type); GRID: a row of its own */
+.ou-grid > .ou-card-section {
+    width: 100%;
+    flex-shrink: 0;
+    margin-left: 0;
+    margin-right: 0;
+}
+
+.ou-frontend.mxa-root .ou-grid > .ou-card-section.ou-section-first {
+    margin-top: 0;
 }
 
 .ou-frontend .ou-card {
@@ -1800,6 +1887,12 @@
     font-size: 26px;
     padding: 4px 14px;
     margin-right: 14px;
+}
+
+/* a PlayStation face button is its symbol (OuModern.uss .mxa-key-ps-face): no padding, its name 1px and clear */
+.ou-frontend.mxa-root .ou-loadarena-prompt .mxa-key.mxa-key-ps-face {
+    font-size: 1px;
+    padding: 0;
 }
 
 /* ------------------------------------------------------------------ the other screens, restyled (options, library, imports, servers, plugins) */

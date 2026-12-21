@@ -33,7 +33,7 @@ namespace Reflex.Port.OpenFrontEnd
         readonly List<Slot> slots = new List<Slot>();
         // the modern pages' key caps (UI Toolkit labels): the same glyph record, with the shell's button names (OuGlyphs: CONTROLLER GLYPHS)
         readonly List<(string action, UnityEngine.UIElements.Label cap)> caps = new List<(string, UnityEngine.UIElements.Label)>();
-        bool pad;
+        bool pad, ps;
 
         /// A record for the modern pages' caps (AddCap).
         public static OwnKeyGlyphs ForCaps() => new OwnKeyGlyphs();
@@ -102,19 +102,27 @@ namespace Reflex.Port.OpenFrontEnd
                 string text = c.action == "Start" ? OuGlyphs.Menu : OuGlyphs.Submit;
                 if (c.cap.text != text) c.cap.text = text;
                 string cls = OuGlyphs.CapClass(text);
-                foreach (var k in new[] { "mxa-key-pad", "mxa-key-a", "mxa-key-b", "mxa-key-x", "mxa-key-y", "mxa-key-menu", "mxa-key-shoulder" }) c.cap.RemoveFromClassList(k);
+                foreach (var k in OuGlyphs.CapClasses) c.cap.RemoveFromClassList(k);
                 if (cls != null) foreach (var k in cls.Split(' ')) c.cap.AddToClassList(k);
             }
-            bool usePad = Gamepad.current != null;
-            if (!force && usePad == pad) return;
-            pad = usePad;
+            bool usePad = Gamepad.current != null, usePs = usePad && OuGlyphs.PlayStationPad;
+            if (!force && usePad == pad && usePs == ps) return;
+            pad = usePad; ps = usePs;
             var data = OriginalUiAssets.Data;
             foreach (var s in slots)
             {
                 if (!s.glyph) continue;
                 if (s.node.graphic) s.node.graphic.enabled = false;   // the layer's own image (1x1White) is what the game swaps for the glyph / UIEmpty
                 if (!Reflex.Port.OriginalWorld.ReflexKeyMapGlyphs.PortHints) { s.glyph.enabled = false; s.key.gameObject.SetActive(false); continue; }   // the PC game's UIEmpty
-                if (usePad && Pad.TryGetValue(s.action, out var sn) && data.Atlas("BaseLocalized", "ControllerButtons").TryGetValue(sn, out var sp))
+                Texture2D psPic = usePs ? OuGlyphs.PsPicture(s.action) : null;
+                if (psPic)
+                {   // a PlayStation pad: its own button (Textures/Ps*.png, square), fitted into the slot
+                    s.glyph.texture = psPic; s.glyph.uvRect = new Rect(0, 0, 1, 1);
+                    Vector2 slot = s.node.rect.sizeDelta; float side = Mathf.Min(slot.x, slot.y);
+                    ((RectTransform)s.glyph.transform).sizeDelta = new Vector2(side, side);
+                    s.glyph.enabled = true; s.key.gameObject.SetActive(false);
+                }
+                else if (usePad && Pad.TryGetValue(s.action, out var sn) && data.Atlas("BaseLocalized", "ControllerButtons").TryGetValue(sn, out var sp))
                 {
                     s.glyph.texture = OriginalUiAssets.Texture(data.TextureKeyOf("BaseLocalized", sp.texture));
                     s.glyph.uvRect = new Rect(sp.u0, 1f - sp.v1, sp.u1 - sp.u0, sp.v1 - sp.v0);

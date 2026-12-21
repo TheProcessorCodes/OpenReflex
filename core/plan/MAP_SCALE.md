@@ -38,6 +38,15 @@ The game's own tracks, custom tracks and the four Free Ride-only Alive levels ha
   default makes new boards; the lap body and the ghost header carry the scale ridden (`mapScale`, percent); the Worker takes a lap only at
   its course's default and keeps it (`tools/leaderboard`, migration 0002; deployed live 2026-11-03, Worker version
   f4baf244, the 262 earlier laps at 100). See `core/plan/LEADERBOARDS.md` 2.2.
+- **MX vs ATV Untamed nationals: 85 %** (2026-12-10, a players' poll; the owner: "all untamed national tracks should be default at 85%
+  scale. Make that the new 100%"). The 12 imported national tracks (A and B lines; `UxCommon.NatLevels` + `NatLineLevels`) have a base of
+  0.85: the row's 100 % is 85 % of Untamed's size. Applied by the client from the track's folder (`TrackMods.ApplyUntamedNationalBase`:
+  `Mods/Tracks/Untamed/<short>[-v<n>]`, kind National), not by `mod.ini` `map_scale`, so copies imported before the poll get it with no
+  re-import (their files and hashes are unchanged). A custom track with a base saves its row under `@<id>@<base>` (an older full-size percent
+  is not carried over). The value is `UxCommon.NationalMapScalePercent` (leaderboards are not part of this repository).
+  **The Untamed free ride worlds stay at 100 % on purpose** (`UxCommon.FrMapScalePercent`): the owner wants them to stay large, so the
+  national lap inside a free ride world is bigger than the national track of the same place. That is intended, not a bug to fix.
+  The EXTRAS (the ovals), supermoto, opencross and waypoint tracks keep 100 % too.
 - **The Alive start gate** (a ScenarioAnimEntity drawn by OriginalAmbient from the core's node matrices, which keep real size) is drawn at the
   world's scale about its own place, as its GateStart slots and its bar's collision are (`core/game/alive_gate.c`).
 - Offline records on Alive levels still need an EventTypeLocations row (MXRecords_Join creates the working row only for a location the

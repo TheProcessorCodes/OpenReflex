@@ -211,7 +211,7 @@ namespace Reflex.Port.Showcase
             yield return UiShowcase.Frames(40);
             UiShowcaseNav.Check(Focused() == "pause-resume", "pause journey", "the pause page did not open on RESUME (" + Focused() + ")");
             var rows = page.RowNames.ToList();
-            UiShowcaseNav.Check(rows.SequenceEqual(new[] { "pause-resume", "pause-tuning", "pause-vehicles", "pause-tricks", "pause-options", "pause-quit" }), "pause journey", "the Free Ride rows are " + string.Join(", ", rows));
+            UiShowcaseNav.Check(rows.SequenceEqual(new[] { "pause-resume", "pause-tuning", "pause-vehicles", "pause-tricks", "pause-options", "pause-report", "pause-quit" }), "pause journey", "the Free Ride rows are " + string.Join(", ", rows));
             // VEHICLE LIST
             typeof(OwnRacePause).GetField("VehicleSource", All).SetValue(page, (Func<List<GarageItem>>)SomeVehicles);
             yield return Down(rows, "pause-vehicles");

@@ -11,6 +11,7 @@
 .mc-id { flex-grow: 1; flex-shrink: 1; min-width: 0; }
 .mc-eyebrow { font-size: 24px; letter-spacing: 6px; color: var(--oc-orange-hot); margin-bottom: -2px; -unity-font-definition: url("Fonts/BarlowCondensed-SemiBold.ttf"); -unity-font-style: normal; }
 .mc-name-row { flex-direction: row; align-items: flex-end; }
+.mc-flag { width: 64px; height: 48px; flex-shrink: 0; margin: 0 18px 16px 0; border-width: 1px; border-color: rgba(0, 0, 0, 0.5); }
 .mc-number { font-size: 66px; color: var(--oc-orange-hot); margin: 0 18px 0 0; text-shadow: 3px 3px 0 rgba(0, 0, 0, 0.7); -unity-font-definition: url("Fonts/BarlowCondensed-ExtraBoldItalic.ttf"); -unity-font-style: normal; }
 .mc-name { font-size: 78px; color: var(--oc-paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; text-shadow: 3px 3px 0 rgba(0, 0, 0, 0.7); -unity-font-definition: url("Fonts/BarlowCondensed-ExtraBoldItalic.ttf"); -unity-font-style: normal; }
 .mc-note { font-size: 22px; letter-spacing: 3px; color: var(--oc-dim); margin-top: -2px; -unity-font-definition: url("Fonts/BarlowCondensed-SemiBold.ttf"); -unity-font-style: normal; }
@@ -39,23 +40,26 @@
 .mc-stats-a { width: 540px; flex-shrink: 0; }
 .mc-stats-b { width: 600px; flex-shrink: 0; }
 .mc-stats-c { flex-grow: 1; flex-shrink: 1; min-width: 0; }
-.mc-pct { flex-direction: row; align-items: flex-end; height: 150px; margin-top: -8px; }
-.mc-pct-num { font-size: 168px; color: var(--oc-paper); margin: -34px 0 0 0; text-shadow: 4px 4px 0 rgba(0, 0, 0, 0.7); -unity-font-definition: url("Fonts/BarlowCondensed-ExtraBoldItalic.ttf"); -unity-font-style: normal; }
-.mc-pct-suffix { font-size: 70px; color: var(--oc-orange-hot); margin: 0 0 14px 8px; -unity-font-definition: url("Fonts/BarlowCondensed-ExtraBoldItalic.ttf"); -unity-font-style: normal; }
-.mc-bar { height: 22px; background-color: rgba(0, 0, 0, 0.55); border-width: 2px; border-color: var(--oc-line); margin: 4px 0 12px 0; flex-shrink: 0; }
+/* (flex-shrink 0 on the progress figure, its caption and the medals: a short column used to squeeze the 150 px figure box, and the big
+   number then spilled over the bar and the caption; the JERSEY / NATION buttons below are compact enough for the column to fit) */
+.mc-pct { flex-direction: row; align-items: flex-end; height: 114px; margin-top: -8px; flex-shrink: 0; }
+.mc-pct-num { font-size: 132px; color: var(--oc-paper); margin: -26px 0 0 0; text-shadow: 4px 4px 0 rgba(0, 0, 0, 0.7); -unity-font-definition: url("Fonts/BarlowCondensed-ExtraBoldItalic.ttf"); -unity-font-style: normal; }
+.mc-pct-suffix { font-size: 58px; color: var(--oc-orange-hot); margin: 0 0 10px 8px; -unity-font-definition: url("Fonts/BarlowCondensed-ExtraBoldItalic.ttf"); -unity-font-style: normal; }
+.mc-bar { height: 22px; background-color: rgba(0, 0, 0, 0.55); border-width: 2px; border-color: var(--oc-line); margin: 4px 0 8px 0; flex-shrink: 0; }
 .mc-bar-fill { height: 100%; background-color: var(--oc-orange); }
 .mc-bar-gold > .mc-bar-fill { background-color: var(--oc-gold); }
-.mc-caption { font-size: 22px; letter-spacing: 1px; color: var(--oc-dim); white-space: normal; margin-bottom: 10px; -unity-font-definition: url("Fonts/BarlowCondensed-SemiBold.ttf"); -unity-font-style: normal; }
-.mc-medals { flex-direction: row; margin-top: 8px; flex-shrink: 0; }
-.mc-medal { flex-grow: 1; flex-basis: 0; flex-direction: row; align-items: center; padding: 8px 10px 8px 12px; margin-right: 8px; background-color: var(--oc-glass-hi); border-left-width: 6px; }
+.mc-caption { font-size: 22px; letter-spacing: 1px; color: var(--oc-dim); white-space: normal; margin-bottom: 4px; flex-shrink: 0; -unity-font-definition: url("Fonts/BarlowCondensed-SemiBold.ttf"); -unity-font-style: normal; }
+.mc-medals { flex-direction: row; margin-top: 4px; flex-shrink: 0; }
+.mc-medal { flex-grow: 1; flex-basis: 0; flex-shrink: 0; flex-direction: row; align-items: center; padding: 4px 10px 4px 12px; margin-right: 8px; background-color: var(--oc-glass-hi); border-left-width: 6px; }
 .mc-medal-gold { border-left-color: rgb(255, 215, 0); }
 .mc-medal-silver { border-left-color: rgb(192, 192, 192); }
 .mc-medal-bronze { border-left-color: rgb(214, 140, 78); margin-right: 0; }
 .mc-medal-cup { width: 46px; height: 46px; margin-right: 8px; -unity-background-scale-mode: scale-to-fit; flex-shrink: 0; }
 .mc-medal-num { font-size: 50px; color: var(--oc-paper); -unity-font-definition: url("Fonts/BarlowCondensed-ExtraBoldItalic.ttf"); -unity-font-style: normal; }
-.mc-edit { margin-top: 16px; flex-shrink: 0; }
-.mc-edit .oc-btn { height: 66px; margin-bottom: 8px; }
-.mc-edit .oc-btn-label { font-size: 40px; }
+.mc-edit { margin-top: 10px; flex-shrink: 0; }
+.mc-stats-a > .mc-panel > .oc-panel-body { padding-top: 12px; padding-bottom: 12px; }
+.mc-edit .oc-btn { height: 50px; margin-bottom: 5px; }
+.mc-edit .oc-btn-label { font-size: 32px; }
 
 .mc-recent { flex-direction: row; align-items: center; height: 68px; margin: 0 0 6px 0; padding: 0 14px 0 8px; background-color: rgba(255, 255, 255, 0.045); transition-property: background-color, translate; transition-duration: 0.14s; transition-timing-function: ease-out-cubic; }
 .mc-recent:hover { background-color: rgba(255, 255, 255, 0.10); }

@@ -16,6 +16,7 @@
 #include "world_rider.h"
 #include "world_node.h"
 #include "phys_crt.h"
+#include "map_scale.h"
 
 #ifndef RX_ORACLE
 uint32_t rx_crt_atexit(uint32_t handler); /*008f9fbf product exit policy*/
@@ -80,8 +81,10 @@ void rx_world_vehicle_wheels(rx_addr veh, float dt) {
         const uint32_t water2 = wheel_on_water(U32(U32(veh, 0x16d4), 0x8780));
         SU32(S, 0x18, water2);
         rx_addr s2 = U32(veh, 0x16d4);
-        if (U32(s2, 0x8890) != 0 && !water1) SU32(veh, 0x1588, 1);
-        if (U32(s2, 0x89e0) != 0 && !water2) SU32(veh, 0x158c, 1);
+        /* PORT ADDITION (map_scale.h, MESH GROUND): on a mesh-ground track a wheel on a collision entity keeps its track contact */
+        const uint32_t mesh1 = water1 && rx_ms_mesh_ground(), mesh2 = water2 && rx_ms_mesh_ground();
+        if (U32(s2, 0x8890) != 0 && (!water1 || mesh1)) SU32(veh, 0x1588, 1);
+        if (U32(s2, 0x89e0) != 0 && (!water2 || mesh2)) SU32(veh, 0x158c, 1);
         const rx_addr ra = U32(veh, 0x1a0);
         v4_st(S + 0x210, v4_ld(ra + 0x5b770)); v4_st(S + 0x190, v4_ld(ra + 0x5b770));
         v4_st(S + 0x250, v4_ld(veh + 0x15c0));
@@ -163,6 +166,7 @@ void rx_world_vehicle_wheels(rx_addr veh, float dt) {
         SU32(P, 0x50, U32(0, 0x009cc8a8));
         SF32(P, 0x88, 1.0f); SF32(P, 0x8c, 3.0f);
         SU32(P, 0x90, 0xdcef30); SU32(P, 0x94, 0xdcef20); SU32(P, 0x98, 0xdcef10); SU32(P, 0x9c, 0xdcef00);
+        rx_ms_wheel_on_entity_set((int)mesh1);
         WORLD_CALL_SP(0xc, rx_world_wheel_deform_and_track_marks(P, veh, U32(S, 0xc), dtp));
         s2 = U32(veh, 0x16d4);
         v4_st(S + 0x1e0, axis_facing(v4_ld(s2 + 0x8a00), v4_ld(S + 0x2a0)));
@@ -173,7 +177,9 @@ void rx_world_vehicle_wheels(rx_addr veh, float dt) {
         SU32(P, 0x08, 0); SU32(P, 0x10, 0); SU32(P, 0x18, 0); SU32(P, 0x1c, 0); SF32(P, 0x28, 1.0f); SU32(P, 0x30, 0);
         SU32(P, 0x38, 0); SU32(P, 0x44, 0);
         SF32(P, 0x2c, 0.25f /* 0x92ff84 */); SU32(P, 0x34, U32(veh, 0x157c)); SU32(P, 0x3c, veh + 0x158c); SU32(P, 0x40, veh + 0x159c);
+        rx_ms_wheel_on_entity_set((int)mesh2);
         WORLD_CALL_SP(0xc, rx_world_wheel_deform_and_track_marks(P, veh, U32(S, 0xc), dtp));
+        rx_ms_wheel_on_entity_set(0);
         /* the slip marks */
         const rx_addr Q = S + 0x1a0;
         {
@@ -199,8 +205,8 @@ void rx_world_vehicle_wheels(rx_addr veh, float dt) {
         SU32(veh, 0x1598, U32(veh, 0x1588));
         SU32(veh, 0x159c, U32(veh, 0x158c));
         s2 = U32(veh, 0x16d4);
-        if (U32(s2, 0x8890) == 0 || water1) SU32(veh, 0x1588, 0);
-        if (U32(s2, 0x89e0) == 0 || water2) SU32(veh, 0x158c, 0);
+        if (U32(s2, 0x8890) == 0 || (water1 && !mesh1)) SU32(veh, 0x1588, 0);
+        if (U32(s2, 0x89e0) == 0 || (water2 && !mesh2)) SU32(veh, 0x158c, 0);
         SU32(veh, 0x15a0, U32(veh, 0x1590));
         SU32(veh, 0x15a4, U32(veh, 0x1594));
         if (U32(S, 0x10) == 0) SU32(veh, 0x1590, 0);
@@ -221,7 +227,8 @@ static void rx_world_vehicle_wheels_contacts(rx_addr veh, float dtp, rx_addr S) 
     rx_addr sim = U32(veh, 0x16d4);
     /* ---- grip and terrain layer factors of both contact points ---- */
     float g1, h1, g2, h2;
-    if (wheel_on_water(U32(sim, 0x8784))) { g1 = 0.5f; h1 = 0.0f; }
+    /* PORT ADDITION (map_scale.h, MESH GROUND): on a mesh-ground track a wheel on a collision entity reads the zone maps too */
+    if (wheel_on_water(U32(sim, 0x8784)) && !rx_ms_mesh_ground()) { g1 = 0.5f; h1 = 0.0f; }
     else {
         WORLD_CALL_SP(4, g1 = rx_world_terrain_grip(S + 0x240, U32(S, 0xc), veh));
         rx_v4 l;
@@ -230,7 +237,7 @@ static void rx_world_vehicle_wheels_contacts(rx_addr veh, float dtp, rx_addr S) 
     }
     SF32(S, 0x14, g1);
     SF32(S, 0x10, h1);
-    if (wheel_on_water(U32(U32(veh, 0x16d4), 0x8780))) { g2 = 0.5f; h2 = 0.0f; }
+    if (wheel_on_water(U32(U32(veh, 0x16d4), 0x8780)) && !rx_ms_mesh_ground()) { g2 = 0.5f; h2 = 0.0f; }
     else {
         WORLD_CALL_SP(4, g2 = rx_world_terrain_grip(S + 0x230, U32(S, 0xc), veh));
         SF32(S, 0x18, g2);

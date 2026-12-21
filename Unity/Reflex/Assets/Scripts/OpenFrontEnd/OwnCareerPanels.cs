@@ -149,7 +149,7 @@ namespace Reflex.Port.OpenFrontEnd
                 var value = snapshot.Result(i);
                 var row = OcUi.BoardRow(scroll, value.rank + 1, value.Name, value.player_type == 0, value.dnf != 0 ? "DNF" : "FINISHED", null, value.points.ToString());
                 row.name = "career-standing-" + i;
-                row.RegisterCallback<FocusInEvent>(_ => scroll.ScrollTo(row));
+                row.RegisterCallback<FocusInEvent>(_ => OuUi.ScrollToFocused(scroll, row));
                 rows.Add(row);
             }
             OuWidgets.LinkColumn(rows);

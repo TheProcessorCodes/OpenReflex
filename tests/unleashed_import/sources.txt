@@ -1,0 +1,87 @@
+# tests/unleashed_import: the sources of the Unleashed converter's parity test, repo-relative ('#' comments).
+# The converter's terrain side (agent A's files; UnDataUnity.cs is the game's hookup and UnleashedImporter.cs the installer: not here)
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnPak.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnIni.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnJson.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnData.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnTrn.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnTdf.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnDxt.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnTerrain.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnRace.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnDescriptors.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnAppearance.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnConvert.cs
+# what they use of the other importers: BXML (AliveBxml), JObj / PyFormat (AliveImportCore), the JSON writer / reader and PyRound
+# (UxJson, UxCore), the game library as files (UxRxar: UxVfs) and what those need
+Unity/Reflex/Assets/Scripts/Content/AliveImport/AliveBxml.cs
+Unity/Reflex/Assets/Scripts/Content/AliveImport/AliveImportCore.cs
+Unity/Reflex/Assets/Scripts/Content/AliveImport/AliveContainers.cs
+Unity/Reflex/Assets/Scripts/Content/LzxDecoder.cs
+Unity/Reflex/Assets/Scripts/Content/ReflexPaths.cs
+Unity/Reflex/Assets/Scripts/Content/ReflexDrives.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxCore.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxJson.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxCommon.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxZlib.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxBxml.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxScene.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxRxar.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxDisc.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxPcPkg.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxStock.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxMesh.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxRmesh.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxTex.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxMat.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxTerrain.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxPil.cs
+# the scenery side (tests/unleashed_import/scenery has its own test)
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnSceneryMath.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnDxg.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnCol.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnEsb.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnMot.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnScenery.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnSceneRules.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnReflexScenery.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnToys.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnStartGate.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnFunnel.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnStadiumLights.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnSceneryHook.cs
+# the PS2 / Xbox model and texture readers UnDxg / UnDxt / UnScenery hand MX Unleashed files to
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/MxuPsg.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/MxuPst.cs
+# what UxCommon and UxDisc name of the Untamed converter (the terrain stage, the authored courses)
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxTerrainStage.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxAuthored.Guide.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxAuthored.Markers.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxAuthored.Path.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxAuthored.Waypoint.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxAuthored.cs
+# and what those name in turn (most of the Untamed track converter)
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxBuildAssets.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxEntities.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxImaging.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxTdf07.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxDirtLook.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxEvent.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFmxBounds.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxLevel.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxMeshes.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxNational.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxRace.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxTuff.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxBase.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxCollision.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFmxPerimeter.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFrAnim.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFrDress.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFrLife.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxLapPacing.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxSkyEnv.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxStartPack.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFrRoad.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFrBehave.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxTextures.cs

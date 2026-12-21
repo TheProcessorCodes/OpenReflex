@@ -179,6 +179,29 @@ static class ImportTests
         True(posix.Any(x => x.StartsWith("STEAM /Users/zoe/Library/Application Support/CrossOver")), "CrossOver bottle's Steam");
         True(posix.Any(x => x.Contains("Whisky") && x.Contains("THQ")), "Whisky bottle's THQ folder");
         True(posix.Any(x => x.EndsWith("(copy)/Archive")), "~/Games, its Archive folder");
+        // Linux (a native player): Steam's own library, one its libraryfolders.vdf names on another drive, a USB drive's library the vdf
+        // does not name, the microSD card, a Wine prefix
+        var lin = new FakeFs();
+        lin.Dir("/home/ann/.local/share/Steam/steamapps/common/MX vs. ATV Reflex/Database");
+        lin.Dir("/home/ann/.steam/steam/steamapps/common/MX vs. ATV Reflex/Database");   // (the link to the folder above: not listed twice)
+        lin.Text("/home/ann/.local/share/Steam/steamapps/libraryfolders.vdf", "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"/home/ann/.local/share/Steam\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"/mnt/games/SteamLibrary\"\n\t}\n}\n");
+        lin.Dir("/mnt/games/SteamLibrary/steamapps/common/MX vs ATV Reflex/Database");
+        lin.Dir("/run/media/ann/USB/SteamLibrary/steamapps/common/MX vs ATV Reflex/Database");
+        lin.Dir("/run/media/mmcblk0p1/steamapps/common/MX vs. ATV Reflex/Database");
+        lin.Dir("/run/media/bob/Other");
+        lin.Dir("/home/ann/.wine/drive_c/Program Files (x86)/THQ/MX vs ATV Reflex/Database");
+        Eq(string.Join(" | ", InstallFinder.LinuxMounts(lin, "/home/ann")), "/run/media/ann/USB | /run/media/mmcblk0p1 | /mnt/games", "Linux mounts: the user's drives, the card, /mnt");
+        var linux = InstallFinder.FindPosix("/home/ann", lin, d => lin.DirExists(d + "/Database")).Select(f => f.Source + " " + f.Path).ToList();
+        Eq(linux.Count, 5, "Linux: five installs (" + string.Join(" ; ", linux) + ")");
+        True(linux.Contains("STEAM /home/ann/.local/share/Steam/steamapps/common/MX vs. ATV Reflex"), "Linux: Steam's own library");
+        True(linux.Contains("STEAM /mnt/games/SteamLibrary/steamapps/common/MX vs ATV Reflex"), "Linux: a library named by libraryfolders.vdf");
+        True(linux.Contains("STEAM /run/media/ann/USB/SteamLibrary/steamapps/common/MX vs ATV Reflex"), "Linux: a USB drive's SteamLibrary");
+        True(linux.Contains("STEAM /run/media/mmcblk0p1/steamapps/common/MX vs. ATV Reflex"), "Linux: the microSD card's library");
+        True(linux.Contains("BOTTLE /home/ann/.wine/drive_c/Program Files (x86)/THQ/MX vs ATV Reflex"), "Linux: a Wine prefix");
+        Eq(ReflexAssetImport.RootOf("/run/media/ann/USB/Games/game files"), "/run/media/ann/USB", "Linux: the mount of a path on a user's drive");
+        Eq(ReflexAssetImport.RootOf("/run/media/mmcblk0p1/game files"), "/run/media/mmcblk0p1", "Linux: the mount of a path on the card");
+        Eq(ReflexAssetImport.RootOf("/home/ann/OpenReflex/game files"), "/", "Linux: the home is on the startup disk");
+        Eq(ReflexAssetImport.PlaceName("/mnt/games/reflex"), "the drive games", "Linux: a drive's name");
     }
 
     static void Locations()

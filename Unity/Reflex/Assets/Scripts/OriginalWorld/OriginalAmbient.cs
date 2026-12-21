@@ -78,7 +78,7 @@ namespace Reflex.Port.OriginalWorld
         public Camera viewer;
 
         [Header("Result (read only)")]
-        public int entities; public int drawn; public int instancesDrawn; public int bones; public int posedBones; public int models; public int modelErrors;
+        public int entities; public int drawn; public int instancesDrawn; public int floorHidden; public int bones; public int posedBones; public int models; public int modelErrors;
         public double mainThreadMs;            // per Unity frame, averaged: applyMs + waitMs + bakeMs
         public double applyMs, waitMs, bakeMs; // export parse + visibility + job schedule; pose job completion wait; crowd template bakes
         [TextArea(2, 8)] public string report;
@@ -104,6 +104,32 @@ namespace Reflex.Port.OriginalWorld
         /// FR_JSComp_StartGate; core alive_gate.c shows it, gives it its collision and drops it at the start with Alive's animation).
         static bool AliveStartGate(Entity e) => e.kind == 1 && (e.model == "GL_TO_StartGate" || e.model == "FR_JSComp_StartGate");
 
+        // ALIVE SUPERCROSS FLOOR (port addition): on a converted MX vs ATV Alive Supercross level no crowd person is drawn on the arena floor.
+        // Measured on SX_DLC_SX01 / SX_DLC_SX02 (core headless, every ambient entity's matrix over the core's height grid): Alive's own layout
+        // places 24 / 30 standing crowd people (instanced idle / clap / cheer loops) 0 .. 0.7 ft over the floor dirt, 4 .. 50 ft from the riding
+        // line; everyone else (the 58 spline walkers on the concourses, the people in the stands) stays at least 2.3 ft over the height grid
+        // (the walkers 6 ft). And a core without the spline scaling (aa09e998: the 1.5.0 release) walks the 58 walkers at their 100 % paths
+        // through a scaled stadium, across the floor. So such a person is hidden while its feet (the entity matrix: a walker's spline spot,
+        // an instance its template's place) are less than FloorBand x the world's scale over the core's height grid, or under it (a walker's
+        // first export, at the origin). Only the crowd models (BoyCrowd / MaleCrowd / FemaleCrowd, S_*Crowd*) of the people classes: the
+        // start gate, crew chiefs, flaggers, the start board girl, the billboard stands sections and the leaderboard are never touched.
+        // Only off the track's default MAP SCALE (OffDefault): at 100 % Alive's own layout is kept as it was, floor people included.
+        // Nationals and every other level: nothing changes.
+        public const float FloorBand = 1.5f;   // feet over the height grid at Alive's own layout (the floor people: <= 0.7, the next: 2.3)
+        static bool AliveFloorPerson(Entity e)
+        {
+            switch (e.kind) { case 0: case 2: case 4: case 5: case 6: case 11: case 12: break; default: return false; }
+            return e.model != null && e.model.IndexOf("Crowd", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+        bool OnAliveFloor(Entity e)
+        {
+            var t = level ? level.terrain : null;
+            if (!t) return false;
+            Vector3 p = (e.flags & FlagInstance) != 0 ? e.position : e.place;
+            float h = t.CoreHeightAt(p.x, p.z, out bool have);
+            return have && p.y - h < FloorBand * Reflex.Port.RxCore.RxMapScale.Current;
+        }
+
         /// Simulation thread, after a frame.
         public static void Collect(IntPtr world, Frame f)
         {
@@ -126,6 +152,8 @@ namespace Reflex.Port.OriginalWorld
             public bool shown, anyShown, posed; public int boneOffset;
             public int index; public ReflexLevelContent.AmbientModel am; public Mesh ownMesh; public bool[] hiddenBindings; public bool anyHidden;   // node visibility (SetNodeVisibility)
             public bool billboard; public float[] param = new float[4];   // billboard crowd: c65 time, c66 emptyChairRatio, non-animated       // anyShown: a template with a drawn instance (baked only then)
+            public Vector3 place;              // the export's entity matrix translation, every frame (a walker's spot on its spline; its feet)
+            public bool floorRule;             // ALIVE SUPERCROSS FLOOR: a crowd person kept off the arena floor (AliveFloorPerson)
         }
         readonly List<Entity> list = new List<Entity>();
         readonly Dictionary<uint, Entity> byObject = new Dictionary<uint, Entity>();
@@ -181,6 +209,7 @@ namespace Reflex.Port.OriginalWorld
                     if (!same) { e.texture = Str(f.entities, o + 176, 64); e.texturePackage = Str(f.entities, o + 240, 64); e.texturesChanged = true; }
                 }
                 if (!built) Buffer.BlockCopy(f.entities, o + 48, e.matrix, 0, 64);
+                e.place = new Vector3(BitConverter.Int32BitsToSingle(words[w + 24]), BitConverter.Int32BitsToSingle(words[w + 25]), BitConverter.Int32BitsToSingle(words[w + 26]));
             }
         }
 
@@ -357,6 +386,11 @@ namespace Reflex.Port.OriginalWorld
             poseMatrices = new NativeArray<float>(MaxMatrices * 16, Allocator.Persistent);
             lastFirst = new int[0];
             foreach (var e in list) if (e.renderer) { e.renderer.enabled = false; e.shown = false; }
+            int floorPeople = 0;
+            var race = level ? AliveLevels.Get(level.level)?.race : null;
+            if (race != null && string.Equals(race.event_type, "Supercross", StringComparison.OrdinalIgnoreCase))
+                foreach (var e in list) if (e.renderer && AliveFloorPerson(e)) { e.floorRule = true; floorPeople++; }
+            if (floorPeople > 0) sb.Append($"Alive Supercross: {floorPeople} crowd people kept off the arena floor off 100 % MAP SCALE\n");
             built = true;
             foreach (var w in content.warnings.Take(12)) sb.Append("content warning: ").Append(w).Append('\n');
             report = $"{list.Count} entities, {skinnedOrder.Count} skinned ({templates.Count} crowd templates), {inst} crowd instances, {bones} bones, {models} models ({modelErrors} unreadable, {mismatched} node mismatches)\n" + sb;
@@ -395,7 +429,8 @@ namespace Reflex.Port.OriginalWorld
             // what is drawn: the game's flag, the draw distance from the viewer
             var cam = viewer ? viewer : Camera.main;
             Vector3 eye = cam ? cam.transform.position : Vector3.zero;
-            drawn = 0; instancesDrawn = 0;
+            bool two = ReflexWorldViews.SecondEye(out Vector3 eye2);   // SPLIT SCREEN (w-split): drawn within reach of either viewer
+            drawn = 0; instancesDrawn = 0; floorHidden = 0;
             if (crowdProps == null) crowdProps = new MaterialPropertyBlock();
             foreach (var t in templates) t.anyShown = false;
             foreach (var e in list)
@@ -410,8 +445,9 @@ namespace Reflex.Port.OriginalWorld
                     Vector3 p = e.position;
                     if ((e.flags & FlagSkinned) != 0 && e.firstMatrix >= 0 && e.firstMatrix < f.matrixCount) { int o = e.firstMatrix * 16; p = new Vector3(f.matrices[o + 12], f.matrices[o + 13], f.matrices[o + 14]); }
                     float d = e.lod * distanceScale; if (e.billboard) d *= Reflex.Port.RxCore.RxMapScale.Current;   // MAP SCALE: a crowd section's reach grows with it
-                    on &= (p - eye).sqrMagnitude <= d * d;
+                    on &= (p - eye).sqrMagnitude <= d * d || (two && (p - eye2).sqrMagnitude <= d * d);
                 }
+                if (on && e.floorRule && Reflex.Port.RxCore.RxMapScale.OffDefault && OnAliveFloor(e)) { on = false; floorHidden++; }   // ALIVE SUPERCROSS FLOOR (not at 100 %)
                 if (on != e.shown)
                 {
                     e.renderer.enabled = on; e.shown = on;

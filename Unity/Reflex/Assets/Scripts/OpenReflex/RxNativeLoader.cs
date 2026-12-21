@@ -17,28 +17,34 @@ namespace Reflex.Port.RxCore
     // image a call goes to is the calling THREAD's (ThreadImage, thread-static): a simulation worker sets it once at its start, so
     // every binding (RxApiNative and the other *Native classes, all through Fn<T>) reaches its own session's image; every other
     // thread stays on the main image.
-    // macOS and Windows x64 use the same Cdecl API; platform loaders resolve exports without loading the legacy plugin.
+    // macOS, Windows x64 and Linux x64 use the same Cdecl API; platform loaders resolve exports without loading the legacy plugin.
     public static class RxNativeLoader
     {
         public const string EnvPath = "REFLEX_RXCORE_PATH";
         static bool Windows => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-        public static string FileName => Windows ? "rxcore.dll" : "librxcore.dylib";
+        static bool Linux => RuntimeInformation.IsOSPlatform(OSPlatform.Linux);
+        public static string FileName => Windows ? "rxcore.dll" : Linux ? "librxcore.so" : "librxcore.dylib";
+        /// Where the library is: the player's <name>_Data/Plugins/x86_64 (Windows), <name>_Data/Plugins (Linux), Contents/PlugIns (macOS).
         public static string PluginDirectory(string dataPath, bool editor) => Path.Combine(dataPath,
-            Windows ? "Plugins/x86_64" : editor ? "Plugins/macOS" : "PlugIns");
+            Windows ? "Plugins/x86_64" : Linux ? (editor ? "Plugins/Linux/x86_64" : "Plugins") : editor ? "Plugins/macOS" : "PlugIns");
 
         const int RTLD_NOW = 2, RTLD_LOCAL = 4;
         [DllImport("/usr/lib/libSystem.B.dylib")] static extern IntPtr dlopen(string path, int mode);
         [DllImport("/usr/lib/libSystem.B.dylib")] static extern IntPtr dlsym(IntPtr handle, string name);
         [DllImport("/usr/lib/libSystem.B.dylib")] static extern IntPtr dlerror();
+        // Linux (glibc): libdl.so.2 is there on every version (a stub since 2.34, where the functions moved into libc); RTLD_LOCAL is 0
+        [DllImport("libdl.so.2", EntryPoint = "dlopen")] static extern IntPtr dlopen_linux(string path, int mode);
+        [DllImport("libdl.so.2", EntryPoint = "dlsym")] static extern IntPtr dlsym_linux(IntPtr handle, string name);
+        [DllImport("libdl.so.2", EntryPoint = "dlerror")] static extern IntPtr dlerror_linux();
 
         const uint LOAD_WITH_ALTERED_SEARCH_PATH = 0x8;
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
         static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
         [DllImport("kernel32.dll", CharSet = CharSet.Ansi, SetLastError = true, ExactSpelling = true)]
         static extern IntPtr GetProcAddress(IntPtr handle, string name);
-        static IntPtr Open(string path) => Windows ? LoadLibraryExW(path, IntPtr.Zero, LOAD_WITH_ALTERED_SEARCH_PATH) : dlopen(path, RTLD_NOW | RTLD_LOCAL);
-        static IntPtr Symbol(IntPtr handle, string name) => Windows ? GetProcAddress(handle, name) : dlsym(handle, name);
-        static string LoadError() => Windows ? new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()).Message : (Marshal.PtrToStringAnsi(dlerror()) ?? "?");
+        static IntPtr Open(string path) => Windows ? LoadLibraryExW(path, IntPtr.Zero, LOAD_WITH_ALTERED_SEARCH_PATH) : Linux ? dlopen_linux(path, RTLD_NOW) : dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        static IntPtr Symbol(IntPtr handle, string name) => Windows ? GetProcAddress(handle, name) : Linux ? dlsym_linux(handle, name) : dlsym(handle, name);
+        static string LoadError() => Windows ? new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()).Message : (Marshal.PtrToStringAnsi(Linux ? dlerror_linux() : dlerror()) ?? "?");
 
         static IntPtr lib, arenaLib;
         static readonly object gate = new object();
@@ -66,14 +72,14 @@ namespace Reflex.Port.RxCore
                     var info = new FileInfo(LoadedPath);
                     string dir = Path.Combine(folder, info.LastWriteTimeUtc.Ticks.ToString("x") + "-" + info.Length.ToString("x"));
                     Directory.CreateDirectory(dir);
-                    string load = Path.Combine(dir, Windows ? "rxcore-arena.dll" : "librxcore-arena.dylib");
+                    string load = Path.Combine(dir, Windows ? "rxcore-arena.dll" : Linux ? "librxcore-arena.so" : "librxcore-arena.dylib");
                     if (!File.Exists(load) || new FileInfo(load).Length != info.Length)
                     {
                         File.Copy(LoadedPath, load + ".tmp", true);
                         if (File.Exists(load)) File.Delete(load);
                         File.Move(load + ".tmp", load);
                     }
-                    if (!Windows) try { removexattr(load, "com.apple.quarantine", 0); } catch (Exception) { }   // (a copy of a downloaded app's library)
+                    if (!Windows && !Linux) try { removexattr(load, "com.apple.quarantine", 0); } catch (Exception) { }   // (a copy of a downloaded app's library)
                     IntPtr h = Open(load);
                     if (h == IntPtr.Zero) { why = "could not load " + load + ": " + LoadError(); return false; }
                     IntPtr a = Symbol(lib, "rx_session_create"), b = Symbol(h, "rx_session_create");

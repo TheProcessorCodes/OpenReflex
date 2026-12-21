@@ -70,6 +70,8 @@ int32_t rs_enum(const char* field) {
     return 0;
 }
 const char* rs_enum_text(const char* field) {
+    /* an imported level's movable bale (fmt_modtrack_props): HaySolid, as the supercross tuff blocks (the donor's are Default) */
+    if (g_rs && g_rs->id >= 0x7e000000u && fmt_modtrack_props() && !strcmp(field, "PhysicsType")) return "HaySolid";
     fmt_bxml_value v;
     if (value_of(field, RS_ENUM, &v) && v.kind == FMT_BX_STRING) return v.str;
     return NULL;
@@ -97,13 +99,20 @@ int rs_matrix(const char* field, float out[16]) {
     fmt_bxml_value v;
     if (!value_of(field, RS_MATRIX, &v) || v.count < 1) return 0;
     fmt_bx_floats(&v, 0, out);
+    /* an imported level's Reflex start gate kit: the donor's gate, drop bar and start board at this level's start (fmt_modtrack.h) */
+    if (g_rs && !strcmp(field,"Matrix") && fmt_modtrack_kit() && fmt_modtrack_kit_entity(g_rs->type, fmt_entity_string(g_rs, "Name"))) fmt_modtrack_kit_matrix(out);
+    /* an imported level's movable bale: a copy of the donor's stock tuff block at the bale's place (fmt_modtrack_props) */
+    if (g_rs && !strcmp(field,"Matrix") && fmt_modtrack_props() && !strcmp(g_rs->type,"PhysicsRSData")) fmt_modtrack_prop_matrix(g_rs->id, out);
     rx_ms_scene_matrix(out);   /* MAP SCALE (port): the placement (and a volume's size) scaled; nothing at 1 */
     return 1;
 }
 int rs_vec3(const char* field, float out[3]) {
     fmt_bxml_value v;
     if (!value_of(field, RS_VEC3, &v) || v.count < 1) return 0;
-    for (int k = 0; k < 3; k++) out[k] = ms_field(field, fmt_bx_f32(&v, 0, k));
+    for (int k = 0; k < 3; k++) out[k] = fmt_bx_f32(&v, 0, k);
+    /* the start board's show point moves with an imported level's Reflex start gate kit (fmt_modtrack.h) */
+    if (g_rs && !strcmp(field, "ShowSignPosition") && fmt_modtrack_kit() && fmt_modtrack_kit_entity(g_rs->type, fmt_entity_string(g_rs, "Name"))) fmt_modtrack_kit_point(out);
+    for (int k = 0; k < 3; k++) out[k] = ms_field(field, out[k]);
     return 1;
 }
 int rs_vec4(const char* field, float out[4]) {
@@ -551,6 +560,7 @@ static int outside_core(uint32_t id) {
 
 /* FUN_004046a0: allocation and constructor of the class of a type id */
 extern void rx_scene_fx_register(void);   /* scene_fx_entities.c: the FX / audio / status-board classes */
+rx_addr rx_stop_logic_create(void); rx_addr rx_proximity_create(void); rx_addr rx_soaring_create(void);   /* build_scene_anim_untamed.c */
 rx_addr rx_scene_create_entity(uint32_t id) {
     static int fx_registered;
     if (!fx_registered) { fx_registered = 1; rx_scene_fx_register(); }
@@ -563,6 +573,9 @@ rx_addr rx_scene_create_entity(uint32_t id) {
     case 0x1051: return rx_instanced_anim_create();
     case 0x1052: return rx_anim_spline_loop_create();
     case 0x1057: return rx_land_animal_create();
+    case 0x1053: return rx_stop_logic_create();      /* AnimEntitySplineWithStopLogic (build_scene_anim_untamed.c) */
+    case 0x1054: return rx_proximity_create();       /* AnimEntityProximity (build_scene_anim_untamed.c) */
+    case 0x1056: return rx_soaring_create();         /* AirAnimalSoaring (build_scene_anim_untamed.c) */
     case 0x1058: return rx_anim_single_loop_particles_create();
     case 0x1059: return rx_anim_spline_particles_create();
     case 0x104f: return rx_scenario_anim_create();

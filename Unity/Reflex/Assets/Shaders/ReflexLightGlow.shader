@@ -17,6 +17,12 @@
 //     billboard matrix of CameraFacingModelEntity's render event (004110a0, mode "CameraFacing"): rows = camera right, up, forward
 //     scaled by the entity matrix's row lengths, translation = the entity's (checked against gWorld of the sun draw of a recorded
 //     NAT_Stillwater frame); built here from the rendering camera (_RfxBillboard = 1).
+//   9 an imported MX vs ATV Untamed lamp (not a Reflex program: Content/UntamedImport UxMaterials.LampGlow carries it on a Template_LightGlow
+//     material with the Parameter usr_ux_light = _UxLight; Crawley Creek's floodlights), transcribed from Untamed's SharedPixelShaders:
+//     _UxLight.w = 1, VictoryStandLight / VictoryStandLight2 (the light beams and lamp-face glows, blended SRCALPHA / ONE):
+//                                    g = 1 - |V.N|; rgb = tex0(g, g).rgb * c255.xyz (_UxLight.rgb) * fog.w + fog.rgb;   a = sat(vcol.a)
+//     _UxLight.w = 0, CC_floodlight_Bulb (the bulbs, opaque; Untamed writes the literal 10000, clamped by its target):
+//                                    rgb = tex0(uv).rgb * _UxLight.rgb * fog.w + fog.rgb;   a = 1
 // Textures are raw (no sRGB), the output a raw value for ReflexRenderPipeline's HDR target (RfxOutput). Unity uv = (u, 1 - v) of the
 // original: a 1-D gradient lookup at D3D (g, g) is (g, 1 - g) here, gTextureOffset (u, v) is (u, -v).
 Shader "Reflex/Original Light Glow"
@@ -31,6 +37,7 @@ Shader "Reflex/Original Light Glow"
         _Overbright("usr_overbright.w (FY_Projector)", Float) = 5.12
         _RfxBillboard("Camera-facing billboard (SUN_Material)", Float) = 0
         _BillboardScale("Entity matrix row lengths", Vector) = (1, 1, 1, 0)
+        _UxLight("Untamed lamp colour, mode (program 9)", Vector) = (1, 1, 1, 0)
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 0
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend("Src blend", Float) = 5
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend("Dst blend", Float) = 10
@@ -63,7 +70,7 @@ Shader "Reflex/Original Light Glow"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
-                float4 _BillboardScale;
+                float4 _BillboardScale, _UxLight;
                 float _Program, _Overbright, _RfxBillboard, _AlphaTest, _AlphaFuncGE, _Cutoff, _RfxModelAlpha, _RfxFadeOpaque, _SrcBlend, _DstBlend;
             CBUFFER_END
             TEXTURE2D(_Tex0); SAMPLER(sampler_Tex0);
@@ -180,6 +187,19 @@ Shader "Reflex/Original Light Glow"
                     float3 c = SAMPLE_TEXTURE2D(_Tex0, sampler_Tex0, i.uv.zw).rgb * 4.0 + SAMPLE_TEXTURE2D(_Tex1, sampler_Tex1, i.uv.zw).rgb;
                     rgb = c * i.fog.w + i.fog.rgb;
                     a = saturate(ViewFade(TEXTURE2D_ARGS(_Tex2, sampler_Tex2), i.positionWS, i.normalWS) * SAMPLE_TEXTURE2D(_Tex3, sampler_Tex3, i.uv.xy).x);
+                }
+                else if (p == 9)
+                {
+                    float3 c;
+                    if (_UxLight.w > 0.5)
+                    {
+                        float3 V = normalize(_WorldSpaceCameraPos - i.positionWS);
+                        float g = 1.0 - abs(dot(V, normalize(i.normalWS)));
+                        c = SAMPLE_TEXTURE2D(_Tex0, sampler_Tex0, float2(g, 1.0 - g)).rgb;
+                        a = saturate(i.color.a);
+                    }
+                    else { c = SAMPLE_TEXTURE2D(_Tex0, sampler_Tex0, i.uv.xy).rgb; a = 1.0; }
+                    rgb = c * _UxLight.rgb * i.fog.w + i.fog.rgb;
                 }
                 else
                 {

@@ -3,6 +3,7 @@
  * _re/notes/terrain-deformation.md 1.1 (the algorithm), rt-bump.md (the tracks). core/notes/world.md (veh). */
 #include "world_veh.h"
 #include "world_veh_util.h"
+#include "map_scale.h"
 
 /* The wheel's parameter block (ECX of 004607e0, built on the stack by 00468300; vectors are pointers to 16-byte values):
  *   +0 the wheel state W (+0x80 tire force F, +0xc0 / +0xc4 contact flags, +0xe0 the filtered load Wf, +0x140 lateral axis),
@@ -97,7 +98,8 @@ void rx_world_wheel_deform_and_track_marks(rx_addr P, rx_addr veh, rx_addr surf,
                                   v4_min(PV(0x7c), v4_mul(v4_min(one, v4_div(Wf, v4_splat(400.0f /* 0x977b50 */))), k)));
         const float t = F32(timer, 0) + dt;
         SF32(timer, 0, t);
-        const uint32_t contact = PI(0x3c);
+        /* PORT ADDITION (map_scale.h, MESH GROUND): a wheel on a collision entity lays its track strip but stamps nothing */
+        const uint32_t contact = PI(0x3c) != 0 && !rx_ms_wheel_on_entity();
         int stamp;
         if (contact != 0) stamp = F32(timer, 0) > 0.0327868834f /* 0x977b4c */;
         else stamp = PI(0x38) != 0;
@@ -131,7 +133,7 @@ void rx_world_wheel_deform_and_track_marks(rx_addr P, rx_addr veh, rx_addr surf,
             const float bw = veh_lerp_clamped(world_x87_pass(U32(P, 0x8c)), world_x87_pass(U32(P, 0x88)), v4(am_x, 0, 0, 0), cx);
             const float zb = phys_mul(rx_bf(rx_fb(berm.v[0]) ^ 0x80000000u), Fs);   /* fld; fchs; fmul (exact in the x87) */
             veh_deform_add_stamp(surf + 0x230, s90, s20, rx_fb(zb), rx_fb(zb), rx_fb(bw), rx_fb(bw), cx);
-            SU32(U32(P, 0x38), 0, (PI(0x3c) != 0 && depth.v[0] > 0.0f /* 0x92e12c */) ? 1 : 0);
+            SU32(U32(P, 0x38), 0, (contact != 0 && depth.v[0] > 0.0f /* 0x92e12c */) ? 1 : 0);
             v4_st(prev, v4_mul(v4_add(PA, v4_ld(prev)), v4_ld(0x00d615d0)));
             world_frame_leave(&f);
             return;

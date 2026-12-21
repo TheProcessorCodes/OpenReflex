@@ -10,8 +10,11 @@
 //   ONBOARD      at the rider's eyes (the local rider: the cockpit rider of the Dynamic FPV view, no head and torso)
 //   WHEEL CAM    bolted to the bike beside the rear wheel, looking forward
 //   ORBIT        around the rider: mouse (right button) / right stick, wheel / Q E / left stick for the distance
-//   GAME CAMERA  the camera the player rode with, as recorded
-//   FREE CAMERA  a fly camera: WASD / left stick, Q E (L1 R1) up and down, mouse (right button) / right stick to look
+//   GAME CAMERA  the camera the player rode with, as recorded (in the rider's head, DYNAMIC FPV / 1ST PERSON: the cockpit rider, as ONBOARD)
+//   FREE CAMERA  a fly camera: WASD / left stick, Q E (L1 R1) up and down, mouse (right button) / right stick to look; FLY SPEED with
+//                Shift+wheel or - / =, in PHOTO MODE also R3 held + right stick up / down
+// PHOTO MODE's ROLL from the pad (issue #135, so the shot is set without the menu): R3 held + right stick left / right rolls the camera,
+// a tap of R3 levels it; the keyboard: Z / C, R levels it.
 //   KEYFRAMES    the camera keys set along the timeline, flown through as the replay plays (ReflexReplay.Keyframes.cs); without keys
 //                it is the free camera
 // The smoothing runs on replay time (a frozen replay holds still; slow motion eases slowly); a cut (a new shot, a seek, another rider)
@@ -43,6 +46,11 @@ namespace Reflex.Port.Replay
         Vector3 freePos;
         float freeYaw, freePitch;
         float flySpeed = 22f;
+        public const float MinFlySpeed = 2f, MaxFlySpeed = 400f, MaxRoll = 90f;
+        /// The free camera's FLY SPEED (ft/s; Shift and L3 still go four times faster while held).
+        public float FlySpeed { get => flySpeed; set => flySpeed = Mathf.Clamp(value, MinFlySpeed, MaxFlySpeed); }
+        // R3 in PHOTO MODE: held, the right stick rolls / sets the fly speed; a tap levels the camera
+        float r3Held; bool r3Used;
         float blocked, clear;   // replay seconds the trackside camera's view has been blocked / clear again
         bool fallback;          // the trackside shot is on the helicopter for now
         int lastSpot = -1;
@@ -260,6 +268,11 @@ namespace Reflex.Port.Replay
                     rot = ReflexReplayBuffer.Nlerp(fa.camRot, fb.camRot, w);
                     fov = Mathf.Lerp(fa.camFov, fb.camFov, w);
                     near = Mathf.Max(0.05f, Mathf.Min(fa.camNear, fb.camNear));
+                    // ridden in DYNAMIC FPV (or the game's 1ST PERSON): the recorded camera is in the local rider's head, so he is drawn
+                    // as the cockpit rider (no head and torso), as in the ride, not with the helmet over the lens
+                    int me = LocalActor();
+                    if (me >= 0 && TargetEyes(me, out Vector3 myEyes) && (eye - myEyes).sqrMagnitude < HeadCamRadius * HeadCamRadius)
+                        cockpitRider = actors[me].rider;
                     break;
                 }
                 case Cam.Orbit:
@@ -297,6 +310,16 @@ namespace Reflex.Port.Replay
             camera.nearClipPlane = near;
         }
 
+        /// GAME CAMERA: the recorded camera this close to the local rider's eyes (ft) is a first-person view (the cockpit rider is drawn).
+        const float HeadCamRadius = 1.3f;
+
+        /// The local rider's actor index, -1 when the replay has none.
+        int LocalActor()
+        {
+            for (int i = 0; i < actors.Count; i++) if (actors[i].local && !actors[i].props) return i;
+            return -1;
+        }
+
         /// The trackside camera, or the helicopter while its view of the rider is blocked (0.2 s blocked to leave, 0.6 s clear to come
         /// back: no flicker on a crest).
         Cam TracksideOrFallback(Vector3 tp, float replayDt)
@@ -331,7 +354,7 @@ namespace Reflex.Port.Replay
                 if (Mathf.Abs(wheel) > 0.01f)
                 {
                     bool shift = kb != null && kb.leftShiftKey.isPressed;
-                    if (shift && mode == Cam.Free) flySpeed = Mathf.Clamp(flySpeed * (wheel > 0 ? 1.2f : 1f / 1.2f), 2f, 400f);
+                    if (shift && mode == Cam.Free) FlySpeed = flySpeed * (wheel > 0 ? 1.2f : 1f / 1.2f);
                     else zoom -= Mathf.Sign(wheel);
                 }
             }
@@ -340,10 +363,39 @@ namespace Reflex.Port.Replay
                 move.x += (kb.dKey.isPressed ? 1 : 0) - (kb.aKey.isPressed ? 1 : 0);
                 move.y += (kb.wKey.isPressed ? 1 : 0) - (kb.sKey.isPressed ? 1 : 0);
                 rise += (kb.eKey.isPressed ? 1 : 0) - (kb.qKey.isPressed ? 1 : 0);
+                // FLY SPEED: - / = (and the keypad's), a quarter faster / slower a press
+                if (mode == Cam.Free)
+                {
+                    if (kb.equalsKey.wasPressedThisFrame || kb.numpadPlusKey.wasPressedThisFrame) FlySpeed = flySpeed * 1.25f;
+                    if (kb.minusKey.wasPressedThisFrame || kb.numpadMinusKey.wasPressedThisFrame) FlySpeed = flySpeed / 1.25f;
+                }
+                // PHOTO MODE's ROLL: Z / C (60 degrees a second, Shift faster, Ctrl slower), R levels it
+                if (photo)
+                {
+                    float roll = (kb.cKey.isPressed ? 1 : 0) - (kb.zKey.isPressed ? 1 : 0);
+                    if (roll != 0f) Photo.roll = Mathf.Clamp(Photo.roll + roll * 60f * dt * (kb.leftShiftKey.isPressed ? 2.5f : kb.leftCtrlKey.isPressed ? 0.25f : 1f), -MaxRoll, MaxRoll);
+                    if (kb.rKey.wasPressedThisFrame) Photo.roll = 0f;
+                }
             }
             if (pad != null)
             {
                 Vector2 r = pad.rightStick.ReadValue();
+                // PHOTO MODE, R3 held: the right stick rolls (left / right) and sets the fly speed (up / down), whichever way it is pushed
+                // more; it does not look. A tap of R3 (no stick) levels the camera.
+                bool r3 = photo && pad.rightStickButton.isPressed;
+                if (photo && pad.rightStickButton.wasPressedThisFrame) { r3Held = 0f; r3Used = false; }
+                if (r3)
+                {
+                    r3Held += dt;
+                    if (r.sqrMagnitude > 0.04f)
+                    {
+                        r3Used = true;
+                        if (Mathf.Abs(r.x) >= Mathf.Abs(r.y)) Photo.roll = Mathf.Clamp(Photo.roll + r.x * Mathf.Abs(r.x) * 75f * dt, -MaxRoll, MaxRoll);
+                        else if (mode == Cam.Free) FlySpeed = flySpeed * Mathf.Pow(3f, r.y * Mathf.Abs(r.y) * dt);
+                    }
+                    r = Vector2.zero;
+                }
+                else if (photo && pad.rightStickButton.wasReleasedThisFrame && !r3Used && r3Held < 0.35f) Photo.roll = 0f;
                 if (r.sqrMagnitude > 0.02f) look += new Vector2(r.x, r.y) * 140f * dt;
                 Vector2 l = pad.leftStick.ReadValue();
                 if (l.sqrMagnitude > 0.02f) move += l;
@@ -374,7 +426,7 @@ namespace Reflex.Port.Replay
                 freePitch = Mathf.Clamp(freePitch - look.y * lens, -89f, 89f);
                 var q = Quaternion.Euler(freePitch, freeYaw, 0f);
                 Vector3 v = q * new Vector3(move.x, 0f, move.y) + Vector3.up * rise;
-                freePos += v * flySpeed * fast * dt;
+                freePos += v * flySpeed * fast * dt;   // (FLY SPEED)
             }
         }
 

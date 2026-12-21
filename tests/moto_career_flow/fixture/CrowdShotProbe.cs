@@ -88,7 +88,7 @@ public sealed class CrowdShotProbe : MonoBehaviour
         }
         if (!filtered)
         {
-            var filter = Find("ou-filter-" + activity.ToLowerInvariant());
+            var filter = Find("ou-filter-reflex");
             if (filter == null) { if (now - browserOpenedAt > 120) throw new TimeoutException("The event browser has no " + activity + " filter."); return; }
             if (Submit(filter, now)) { filtered = true; Debug.Log(Tag + "USER filter " + activity); }
             return;

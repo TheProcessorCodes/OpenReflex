@@ -66,6 +66,15 @@
     color: rgba(242, 242, 238, 0.62);
 }
 
+/* a hint the mouse can click (OuUi.Clickable presses its key) */
+.mxa-hint-click:hover > .mxa-hint-label {
+    color: rgb(242, 242, 238);
+}
+
+.mxa-hint-click:hover > .mxa-key {
+    background-color: rgba(255, 255, 255, 0.28);
+}
+
 /* ------------------------------------------------------------------ main */
 
 .mxa-main-col {
@@ -307,11 +316,6 @@
     font-size: 14px;
     -unity-font-style: bold;
     color: rgba(242, 242, 238, 0.32);
-}
-
-.mxa-untamed-track > .mxa-track-name {
-    flex-shrink: 1;
-    white-space: normal;
 }
 
 .mxa-track-on > .mxa-track-name {
@@ -924,3 +928,49 @@
 .mxa-network-row { font-size: 18px; padding: 7px 10px; border-bottom-width: 1px; border-bottom-color: rgba(255,255,255,0.08); }
 .mxa-network-me { color: rgb(255, 213, 135); background-color: rgba(255, 213, 135, 0.07); }
 .mxa-network-chat { font-size: 15px; white-space: normal; margin-bottom: 10px; color: rgb(198, 211, 223); }
+
+/* PHYSICS STUDIO percent box (issue 157; PhysicsLibrary.PercentRow): a number field in a value row. Its own dark field with white
+   digits, so the number reads on a focused row whatever the theme's focus fill is; gold marks a value that is not the original's. */
+.ou-ps-percent {
+    width: 86px;
+    margin: 0 0 0 10px;
+    flex-grow: 0;
+    flex-shrink: 0;
+}
+
+.ou-ps-percent > #unity-text-input {
+    font-size: 20px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-right;
+    padding: 4px 10px;
+    background-color: rgb(14, 15, 19);
+    border-width: 2px;
+    border-color: rgba(255, 255, 255, 0.4);
+    border-radius: 6px;
+    color: rgb(255, 255, 255);
+}
+
+.ou-ps-percent-changed > #unity-text-input {
+    border-color: rgb(255, 205, 72);
+    color: rgb(255, 205, 72);
+}
+
+.ou-ps-percent-unit {
+    font-size: 20px;
+    -unity-font-style: bold;
+    margin-left: 6px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background-color: rgb(14, 15, 19);
+    color: rgb(255, 255, 255);
+}
+
+/* PHYSICS STUDIO CRASHES toggle rows (REFLEX SAVE, CRASH VALUES FOR): the arrows on the row's middle (their glyphs sit low, as in
+   the garage's .ou-tune-value). REFLEX SAVE off is gold on an unfocused row; a focused row keeps the theme's value colour. */
+.ou-ps-toggle .mxa-arrow {
+    margin-top: -10px;
+}
+
+.ou-ps-toggle-changed {
+    color: rgb(255, 205, 72);
+}

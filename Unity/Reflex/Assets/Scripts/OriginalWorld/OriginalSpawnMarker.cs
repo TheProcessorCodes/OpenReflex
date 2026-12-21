@@ -21,6 +21,10 @@
 //           The core checks it too (rx_session_spawn_at_instant refuses outside a Free Ride activity or PRACTICE).
 //   practice the MX Bikes rule (core game/practice.h): riding back invalidates the lap in progress (MARKER in the lap list) and the timing restarts from the finish line: the time to the next crossing is an out-lap, the crossing starts a
 //           fresh flying lap. Keeping a marker changes nothing. Any time while racing (the RESET key keeps the race's rule).
+//   waypoint (waypoint-practice) PRACTICE of a waypoint race: with no marker set, RIDE TO SPAWN MARKER restarts the run in place (the rider
+//           back at gate 0 at a standstill on a fresh track, no countdown: OriginalWorldRuntime.RestartWaypointRun). A marker is kept for the
+//           session only (never saved, never loaded: it is gone with the world); riding back to it voids the run in progress (no post), and
+//           RESTART (the pause page's, the finish menu's) wipes it, so the button restarts again.
 //   saved   per level and map scale, in the client's save: "OpenReflex.Spawn.<event>[@<scale>]" = "x,y,z,dx,dz" (<event> = "FreeRide/<level>").
 //   notice  a HUD toast in the modern HUD's look (both HUD styles): SPAWN MARKER SET, NO SPAWN MARKER ..., HOLD Y TO SET ...
 using System;
@@ -189,7 +193,17 @@ namespace Reflex.Port.OriginalWorld
             string key = CurrentKey();
             if (key == loadedKey) return;
             loadedKey = key; hasMarker = false;
-            if (key != null && TryDecode(ReflexSave.GetString(key, ""), out markerPos, out markerDir)) hasMarker = true;
+            if (key != null && !SessionOnly(world) && TryDecode(ReflexSave.GetString(key, ""), out markerPos, out markerDir)) hasMarker = true;
+        }
+        /// (waypoint-practice) The marker of a waypoint practice session lives in memory only: never saved, never restored.
+        static bool SessionOnly(OriginalWorldRuntime rt) => rt && rt.IsWaypointPractice;
+        /// (waypoint-practice) RESTART of a waypoint practice run: the session's marker is wiped (the marker button restarts the run again).
+        public static void ClearSessionMarker()
+        {
+            var m = Instance;
+            if (!m || !m.world || !m.world.IsWaypointPractice) return;
+            m.loadedKey = m.CurrentKey(); m.hasMarker = false; m.pendingResult = int.MinValue;
+            Debug.Log("[SpawnMarker] waypoint practice RESTART: the session marker is wiped");
         }
         /// The marker kept for this level and scale (tests).
         public bool TryGetMarker(out Vector3 pos, out Vector2 dir) { LoadMarker(); pos = markerPos; dir = markerDir; return hasMarker; }
@@ -202,7 +216,7 @@ namespace Reflex.Port.OriginalWorld
             string id = rt.EventIdentity;
             bool freeRide = id != null && id.StartsWith("FreeRide/", StringComparison.Ordinal) && !rt.IsChallengeWorld && !rt.testRide && !rt.tutorial && !rt.OwnedCareerActive;
             {
-                bool practice = rt.IsPractice && id != null && !rt.OwnedCareerActive;   // PRACTICE (w-lb-markers)
+                bool practice = (rt.IsPractice || Reflex.Port.RxCore.RxChampWeekend.PracticeInSession) && id != null && !rt.OwnedCareerActive;   // PRACTICE (w-lb-markers; the weekend's PRACTICE too)
                 if (!practice && !freeRide) return OnlyHere;
             }
             if (rt.hovercraft && rt.hovercraft.Driving) return "NOT ON THE HOVERCRAFT";
@@ -327,7 +341,7 @@ namespace Reflex.Port.OriginalWorld
             if (float.IsNaN(pos.x + pos.y + pos.z) || float.IsInfinity(pos.x + pos.y + pos.z)) return false;
             string key = CurrentKey(); if (key == null) return false;
             loadedKey = key; markerPos = pos; markerDir = dir; hasMarker = true;
-            ReflexSave.SetString(key, Encode(pos, dir)); ReflexSave.Save();
+            if (!SessionOnly(rt)) { ReflexSave.SetString(key, Encode(pos, dir)); ReflexSave.Save(); }
             Debug.Log($"[SpawnMarker] set on {key}: ({pos.x:0.0}, {pos.y:0.0}, {pos.z:0.0}) heading ({dir.x:0.00}, {dir.y:0.00})");
             Toast("SPAWN MARKER SET", OneControl() ? $"TAP {RideName()} TO RESPAWN HERE  ·  HOLD TO MOVE IT" : $"PRESS {RideName()} TO RESPAWN HERE  ·  HOLD {SetName()} TO MOVE IT");
             return true;
@@ -340,6 +354,7 @@ namespace Reflex.Port.OriginalWorld
             string why = Unavailable(rt);
             if (why.Length > 0) { Toast(why, ""); return false; }
             LoadMarker();
+            if (!hasMarker && rt.IsWaypointPractice) return rt.RestartWaypointRun(false);   // (waypoint-practice) no marker: the run starts again
             if (!hasMarker) { Toast("NO SPAWN MARKER", $"HOLD {SetName()} TO SET ONE WHERE YOU ARE"); return false; }
             var open = rt.SimDriver?.Open;
             if (open == null) { Toast("NEEDS THE OPEN REFLEX CORE", ""); return false; }
@@ -354,7 +369,12 @@ namespace Reflex.Port.OriginalWorld
             {
                 case 0:
                     Debug.Log($"[SpawnMarker] respawned at ({markerPos.x:0.0}, {markerPos.y:0.0}, {markerPos.z:0.0})");
-                    if (world && world.IsPractice)
+                    if (world && world.IsWaypointPractice)
+                    {   // (waypoint-practice) the run in progress is the marker's: it is not posted; RESTART wipes the marker
+                        Reflex.Port.Practice.RxPractice.MarkerUsed();
+                        Toast("RUN NOT COUNTED  ·  MARKER", "PAUSE > RESTART WIPES THE MARKER AND STARTS A CLEAN RUN");
+                    }
+                    else if (world && (world.IsPractice || Reflex.Port.RxCore.RxChampWeekend.PracticeInSession))
                     {   // PRACTICE (w-lb-markers): the lap is the marker's; the timing restarts from the line
                         Reflex.Port.Practice.RxPractice.MarkerUsed();
                         Toast("LAP NOT COUNTED  ·  MARKER", "TIMING STARTS AGAIN AT THE FINISH LINE");
@@ -362,6 +382,7 @@ namespace Reflex.Port.OriginalWorld
                     break;
                 case 2: Toast(OnlyHere, ""); break;   // the core's own refusal: not a Free Ride / PRACTICE
                 case 3: Toast("NOT NOW", ""); break;
+                case 4: Reflex.Port.RxCore.RxChampWeekend.PracticeEndedEarly = true; Toast("PRACTICE OVER", "THE CLOCK IS UP · YOUR BEST LAP STANDS"); break;   // (the weekend's PRACTICE after its clock: the marker ended it)
                 default: Toast("NEEDS THE CURRENT CORE", ""); break;
             }
         }

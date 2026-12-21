@@ -6,6 +6,8 @@
 //                 split and section best
 //   top centre    the mode's counter: Eliminator riders remaining, Outrun gate counter and section timer, Waypoint gates passed /
 //                 remaining and the progress, a Free Ride challenge's value and medal marks; the compass (Waypoint, Free Ride)
+//   bottom left   the MINIMAP (opt-in): the lap's centre line (a Waypoint race: its gates in order) around the rider, turning with the bike
+//                 (ReflexHudView.Minimap.cs)
 //   bottom right  the gauge: the gear and the speed (the game's MeasurementSystem) on a ring per REV GAUGE: RPM (the default) the engine's
 //                 real rpm over its useful band, 0.3 x the limiter to the limiter (ReflexHudModel.rpmGauge, w-rpmgauge / w-revgauge; empty at
 //                 idle; the red stretch is the top 15 %, where the shift light turns the fill and the rim amber; both flash red on the
@@ -27,13 +29,17 @@ namespace Reflex.Port.Hud
     {
         public float scale = 1f, opacity = 1f;
         public bool standings = true, gauge = true, reduceMotion, metric;
+        /// MINIMAP (ReflexSettings.HudMinimap; ReflexHudView.Minimap.cs): off unless the player turns it on.
+        public bool minimap;
+        /// MINIMAP ZOOM: the ground from the rider to the minimap's rim (feet; ReflexSettings.MinimapZoomFeet).
+        public float minimapFeet = 240f;
         /// REV GAUGE (ReflexSettings.RevGauge): ReflexSettings.RevGaugeRpm / RevGaugeSpeed / RevGaugeOff; the full HUD and the gauge-only supplement.
         public int revGauge = ReflexSettings.RevGaugeRpm;
         public void FromSettings()
         {
             scale = ReflexSettings.HudScale / 100f; opacity = ReflexSettings.HudOpacity / 100f;
             standings = ReflexSettings.HudStandings; gauge = ReflexSettings.HudGauge; reduceMotion = ReflexSettings.ReduceMotion; metric = ReflexSettings.Metric;
-            revGauge = ReflexSettings.RevGauge;
+            revGauge = ReflexSettings.RevGauge; minimap = ReflexSettings.HudMinimap; minimapFeet = ReflexSettings.MinimapZoomFeet[ReflexSettings.HudMinimapZoom];
         }
     }
 
@@ -63,15 +69,16 @@ namespace Reflex.Port.Hud
         const int TLabel = ReflexHudKit.TypeLabel, TBody = ReflexHudKit.TypeBody;
         static readonly Vector2 TL = new Vector2(0, 1), TR = new Vector2(1, 1), TC = new Vector2(0.5f, 1), BL = Vector2.zero, BR = new Vector2(1, 0), BC = new Vector2(0.5f, 0), MC = new Vector2(0.5f, 0.5f), ML = new Vector2(0, 0.5f), MR = new Vector2(1, 0.5f);
 
-        public static ReflexHudView Create(Transform parent, string name, int sortingOrder)
+        public static ReflexHudView Create(Transform parent, string name, int sortingOrder, int half = 0)
         {
             var v = new ReflexHudView();
             v.go = new GameObject(name);
             v.go.transform.SetParent(parent, false);
-            v.root = ReflexHudKit.CreateCanvas(v.go, sortingOrder, out v.canvas);
+            v.root = ReflexHudKit.CreateCanvas(v.go, sortingOrder, out v.canvas, half);   // (half: SPLIT SCREEN, 1 the second rider's bottom view)
             v.scaler = v.go.GetComponent<CanvasScaler>();
             v.BuildPosition(); v.BuildBoard(); v.BuildLap(); v.BuildTimes(); v.BuildTimer(); v.BuildGauge(); v.BuildCentre();
             v.BuildModes();
+            v.BuildMinimap();   // the opt-in minimap, bottom left (ReflexHudView.Minimap.cs)
             v.BuildReflex();   // the wreck-recovery prompt (ReflexHudView.Reflex.cs)
             v.canvas.enabled = false;
             return v;
@@ -211,9 +218,19 @@ namespace Reflex.Port.Hud
             }
         }
 
+        bool boardLapTimes;
         void Standings(ReflexHudModel m)
         {
             var f = m.standings; int n = f.Count, me = Mathf.Max(0, m.youRow);
+            if (boardLapTimes != m.champPractice)
+            {   // the weekend's PRACTICE: the gap column holds a best lap ("1:02.345"): wider, the name narrower
+                boardLapTimes = m.champPractice;
+                for (int i = 0; i < BoardRows; i++)
+                {
+                    rows[i].name.rectTransform.sizeDelta = new Vector2(boardLapTimes ? 116 : 160, RowH);
+                    rows[i].gap.rectTransform.sizeDelta = new Vector2(boardLapTimes ? 112 : 72, RowH);
+                }
+            }
             int shown = Mathf.Min(BoardRows, n), first = Mathf.Clamp(me - BoardRows / 2, 0, Mathf.Max(0, n - BoardRows));
             for (int i = 0; i < BoardRows; i++)
             {
@@ -689,7 +706,7 @@ namespace Reflex.Port.Hud
             {
                 appliedOpacity = o; ReflexHudKit.PanelOpacity = o;
                 for (int i = 0; i < panels.Count; i++) panels[i].SetVerticesDirty();
-                gaugeBase.SetVerticesDirty();
+                gaugeBase.SetVerticesDirty(); mapBase.SetVerticesDirty();
             }
         }
 
@@ -711,17 +728,21 @@ namespace Reflex.Port.Hud
             bool racer = full && (mode == HudMode.Race || mode == HudMode.Eliminator || mode == HudMode.Overtake || mode == HudMode.Outrun || mode == HudMode.SectionRace || mode == HudMode.Waypoint);
             bool pos = racer && Options.standings && (m.inRace || m.riders > 1);
             bool board = pos && m.standings.Count > 1;
+            if (m.champPractice) pos = false;   // (the weekend's PRACTICE: no race position, the board lists best laps)
             bool fmx = full && mode == HudMode.Freestyle;
             bool lap = racer && m.inRace;
             bool timer = full && m.timerShown;
             bool times = racer && m.inRace;
             bool section = full && m.sectionShown;
             bool leaders = section;
+            // the minimap: lap races around their course, a Waypoint race along its gates, once the core gave the line
+            bool mapOn = racer && Options.minimap && m.mapKnown && m.course != null && m.course.count >= 2;
             bool gaugeOn = presentation == 1 || (full && Options.gauge && m.Covered);
 
             // the columns (smoothly restacked as panels come and go)
             float y = ReflexHudKit.MarginTop, x = ReflexHudKit.Margin;
             Stack(gPos, pos, ref y, x, 128f);
+            Stack(gWaypointSlim, full && mode == HudMode.Waypoint && m.practice, ref y, x, WaypointSlimH);   // (waypoint PRACTICE: gates and distance under the position)
             Stack(gBoard, board, ref y, x, Height(gBoard));
             Stack(gJudges, fmx, ref y, x, Height(gJudges));
             Stack(gLeaders, leaders, ref y, x, Height(gLeaders));
@@ -741,6 +762,7 @@ namespace Reflex.Port.Hud
             UpdateTimes(m, times);
             UpdateTimer(m, timer);
             UpdateGauge(m, gaugeOn);
+            UpdateMinimap(m, mapOn);
             UpdateCentre(m, full);
             UpdateModes(m, full, fmx, section);
             UpdateReflex(m, full);

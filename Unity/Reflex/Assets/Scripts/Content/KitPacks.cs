@@ -67,6 +67,7 @@ namespace Reflex.Port.Content
         public int id;                 // the renumbered id (Catalog), unique among all packs and the game's
         public int type;               // RiderGearTypeId / VehiclePartTypeId
         public int product, asset, parent;   // renumbered StoreProductId / StoreAssetId; parent: a stock line's StoreProductId, a merged pack line's id, -1 none
+        internal int rawParent = int.MinValue;   // the pack's own ParentStoreProductId as read (Build renumbers parent; a pack reused by a later scan is built again)
         public int brandId = -1, iconId = -1, price, unlockRequirement;
         public bool hidden, invertText;
         public string title = "", lineTitle = "";
@@ -108,12 +109,16 @@ namespace Reflex.Port.Content
         /// The packs under root (pure file system walk): every MXTables_*.dx9.database with its .dx9.package is one pack, read with the other
         /// databases of its folder. archive(path) is asked about each archive file found (the Unity side installs it; tests: null = ignore) and
         /// returns a problem to list or null. Junk and dot folders (".installing") are skipped. Ordered by id.
-        public static List<KitPack> Scan(string root, List<Problem> problems, Func<string, string> archive = null)
+        /// skip(dir): a folder not to enter (MODS ANYWHERE, ReflexMods.cs: the rest of Mods is scanned after Mods/Gear, which is skipped
+        /// there); idPrefix: put before each pack's id ("../": a pack outside Mods/Gear). reuse: the packs an earlier scan read, taken again while
+        /// their folder's files are unchanged (reading a pack is its tables, strings and hash: ~50 ms, so 185 packs held the menus ~9 s per scan).
+        public static List<KitPack> Scan(string root, List<Problem> problems, Func<string, string> archive = null, Func<string, bool> skip = null, string idPrefix = null, ScanCache reuse = null)
         {
             var packs = new List<KitPack>();
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return packs;
             void Walk(string dir, int depth)
             {
+                if (skip != null && skip(dir)) return;
                 string[] files, dirs;
                 try { files = Directory.GetFiles(dir); dirs = Directory.GetDirectories(dir); }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { problems?.Add(new Problem { where = dir, why = "not readable (" + e.Message + ")" }); return; }
@@ -126,17 +131,30 @@ namespace Reflex.Port.Content
                         if (!byLower.ContainsKey(t.Substring(0, t.Length - DbExt.Length) + PkgExt)) { problems?.Add(new Problem { where = byLower[t], why = "the " + baseName + PkgExt + " beside it is missing (the download may be incomplete)" }); continue; }
                         string rel = ReflexMods.RelativeId(root, dir) ?? Path.GetFileName(dir);
                         if (string.IsNullOrEmpty(rel) || rel == ".") rel = baseName;
+                        if (idPrefix != null) rel = idPrefix + rel;
                         var p = new KitPack { id = tables.Count > 1 ? rel + "#" + baseName : rel, name = depth == 0 ? baseName : Path.GetFileName(dir.TrimEnd('/', '\\')), folder = dir, tables = baseName };
+                        string key = null, sig = null;
+                        if (reuse != null)
+                        {
+                            key = dir + "|" + baseName + "|" + p.id + "|" + p.name; sig = Signature(byLower.Values);
+                            if (reuse.TryGet(key, sig, out var had, out string hadWhy))
+                            {
+                                if (hadWhy != null) problems?.Add(new Problem { where = Path.Combine(dir, baseName + DbExt), why = hadWhy }); else packs.Add(had);
+                                continue;
+                            }
+                        }
                         string why = Load(p, byLower, extracted: false);
-                        if (why != null) problems?.Add(new Problem { where = Path.Combine(dir, baseName + DbExt), why = why });
+                        if (why != null) { p.install?.Close(); p.install = null; problems?.Add(new Problem { where = Path.Combine(dir, baseName + DbExt), why = why }); }
                         else packs.Add(p);
+                        reuse?.Put(key, sig, why == null ? p : null, why);
                     }
                     if (archive != null)
                         foreach (var f in byLower.Values.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
                         {
+                            // (the pack's own files first: sniffing opens the file, and a big pack folder holds hundreds)
+                            if (f.EndsWith(DbExt, StringComparison.OrdinalIgnoreCase) || f.EndsWith(PkgExt, StringComparison.OrdinalIgnoreCase)) continue;
                             string ext = Path.GetExtension(f).ToLowerInvariant();
                             if (!TrackArchives.Extensions.Contains(ext) && TrackArchives.Sniff(f) == TrackArchives.Kind.None) continue;
-                            if (f.EndsWith(DbExt, StringComparison.OrdinalIgnoreCase) || f.EndsWith(PkgExt, StringComparison.OrdinalIgnoreCase)) continue;
                             string why = archive(f);
                             if (why != null) problems?.Add(new Problem { where = f, why = why });
                         }
@@ -148,6 +166,53 @@ namespace Reflex.Port.Content
             Walk(root, 0);
             packs.Sort((a, b) => string.Compare(a.id, b.id, StringComparison.OrdinalIgnoreCase));
             return packs;
+        }
+
+        /// The packs (and the reasons a pack did not load) of the last scans, by folder + tables, with their folder's file signature: Scan takes
+        /// one again while the signature holds. An entry no scan asked for since BeginScan is dropped by EndScan.
+        public sealed class ScanCache
+        {
+            readonly Dictionary<string, (string sig, KitPack pack, string why)> map = new Dictionary<string, (string, KitPack, string)>(StringComparer.Ordinal);
+            readonly HashSet<string> asked = new HashSet<string>(StringComparer.Ordinal);
+            readonly List<KitPack> dropped = new List<KitPack>();
+            public int Reused { get; private set; }
+            public int Read { get; private set; }
+            public void BeginScan() { asked.Clear(); dropped.Clear(); Reused = 0; Read = 0; }
+            /// Drops the entries this scan did not meet (a folder removed): returns those packs and the ones a changed folder replaced, for the
+            /// caller to close what its new catalog does not use.
+            public List<KitPack> EndScan()
+            {
+                var gone = map.Where(kv => !asked.Contains(kv.Key)).ToList();
+                foreach (var kv in gone) { map.Remove(kv.Key); if (kv.Value.pack != null) dropped.Add(kv.Value.pack); }
+                var l = dropped.ToList(); dropped.Clear();
+                return l;
+            }
+            internal bool TryGet(string key, string sig, out KitPack pack, out string why)
+            {
+                asked.Add(key); pack = null; why = null;
+                if (!map.TryGetValue(key, out var e) || e.sig != sig) return false;
+                pack = e.pack; why = e.why; Reused++;
+                return true;
+            }
+            internal void Put(string key, string sig, KitPack pack, string why)
+            {
+                if (map.TryGetValue(key, out var old) && old.pack != null && !ReferenceEquals(old.pack, pack)) dropped.Add(old.pack);
+                map[key] = (sig, pack, why); asked.Add(key); Read++;
+            }
+        }
+
+        /// A folder's files as names, sizes and times: a pack whose folder keeps this is read the same.
+        static string Signature(IEnumerable<string> files)
+        {
+            var sb = new StringBuilder();
+            foreach (var f in files.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+            {
+                var fi = new FileInfo(f);
+                sb.Append(Path.GetFileName(f)).Append('|');
+                if (fi.Exists) sb.Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks); else sb.Append('-');
+                sb.Append('\n');
+            }
+            return sb.ToString();
         }
 
         static Dictionary<string, string> Files(IEnumerable<string> files)
@@ -486,8 +551,10 @@ namespace Reflex.Port.Content
                 {
                     it.id = Id(k + (it.bike ? "part|" : "gear|") + it.rowId);
                     int product = Id(k + "product|" + (it.bike ? "k" : "g") + it.rowId), asset = Id(k + "asset|" + (it.bike ? "k" : "g") + it.rowId);
-                    int parentRaw = it.parent;
+                    if (it.rawParent == int.MinValue) it.rawParent = it.parent;
+                    int parentRaw = it.rawParent;
                     bool ownLine = parentRaw >= 0 && Rows(p.rows, "StoreProducts").Any(r => Rfx.Int(r, "StoreProductId") == parentRaw && Rfx.Int(r, "ParentStoreProductId", -1) < 0);
+                    it.parent = parentRaw;
                     if (ownLine)
                     {   // the pack's own line product: one line per name and brand among all packs (each pack names its own "AlpineStars")
                         string title = string.IsNullOrWhiteSpace(it.lineTitle) ? p.name : it.lineTitle;

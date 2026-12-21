@@ -51,8 +51,12 @@
 .ou-race-pause .ou-gbar { height: 14px; margin-bottom: 6px; border-radius: 0; background-color: rgba(255, 255, 255, 0.12); overflow: hidden; }
 .ou-race-pause .ou-gbar-base { position: absolute; left: 0; top: 0; bottom: 0; background-color: rgba(246, 246, 244, 0.88); }
 .ou-race-pause .ou-gbar-bonus { position: absolute; top: 0; bottom: 0; background-color: rgb(204, 95, 41); }
-.ou-race-pause .ou-pause-tune { margin-top: 14px; }
-.ou-race-pause .ou-pause-tune-row { height: 84px; }
+/* the list and its rows keep their height (flex-shrink 0): squeezed by the chips and name box above, the list shrank under its rows and BACK was drawn over STEERING */
+.ou-race-pause .ou-pause-tune { margin-top: 6px; margin-bottom: 8px; flex-shrink: 0; }
+.ou-race-pause .ou-pause-tune-row { height: 84px; flex-shrink: 0; }
+/* the ALL VEHICLES / <label> ONLY tabs over the chips (OuTuneSlots) take 46 px: the rows are a little lower here, so BACK still sits above the
+   footer at 1080 */
+.ou-frontend.mxa-root .ou-race-pause .mxa-row.ou-tune2.ou-pause-tune-row { min-height: 92px; padding-top: 6px; padding-bottom: 6px; }
 .ou-race-pause .ou-tune-value { align-items: center; }
 .ou-race-pause .ou-tune-value > .mxa-arrow { margin-top: -6px; }
 .ou-race-pause .ou-tune-bars { width: 200px; margin: 0 14px; }
@@ -71,3 +75,8 @@
 .ou-pretut-mask { position: absolute; left: 199px; top: 316px; width: 750px; height: 450px; overflow: hidden; }
 .ou-pretut-text { position: absolute; left: 0; top: 0; width: 750px; font-size: 42px; color: rgb(170, 169, 151); white-space: normal; -unity-font-definition: url("Fonts/BarlowCondensed-SemiBold.ttf"); -unity-font-style: normal; }
 .ou-pretut-buttons { position: absolute; left: 727px; top: 805px; width: 514px; flex-direction: column; }
+
+/* SOUNDTRACK (OwnRacePause.ShowSoundtrack): room for the focused row's slide and its PLAYING pill; a long name ends in "..." */
+.ou-race-pause .ou-soundtrack-row { margin-right: 20px; }
+.ou-race-pause .ou-soundtrack-row .ou-trick-name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ou-race-pause .ou-soundtrack-row .ou-pill { flex-shrink: 0; margin-left: 12px; }

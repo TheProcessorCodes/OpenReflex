@@ -1,0 +1,16 @@
+# tests/mxunleashed_import/models: the sources of the MX Unleashed (PS2) model / texture / material reader test, repo-relative ('#' comments).
+# the readers and the PC ones they feed (UnDxg / UnDxt dispatch to them)
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/MxuPsg.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/MxuPst.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/MxuPsm.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnDxg.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnDxt.cs
+# what they use: the INI reader, UnNum, UnValueError
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnIni.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnSceneryMath.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnTdf.cs
+# and what UnNum's number reading uses of the other importers (UnJson -> UxJson, JObj, PyRound)
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnJson.cs
+Unity/Reflex/Assets/Scripts/Content/AliveImport/AliveImportCore.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxCore.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxJson.cs

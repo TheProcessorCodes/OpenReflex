@@ -118,6 +118,38 @@ Open Unleashed's Physics Studio, made for Reflex's physics. A port addition, not
   circle): the labels follow the parameter names, which is what the share codes use. 11 names are registered but read by nothing the port found (the bikes'
   air-control springs and stick vectors, the four-wheel arm masses, the clutch coefficient): their lines say "no known effect".
 
+## Crashes (issue 157, 2026-12-09)
+
+- **What**: five factors of the original's, 1 = the original. `impact`, `pitch`, `roll`, `yaw` are sensitivities of the WreckChecker's
+  18 thresholds (006373e0, the table 0x009c4c00 bikes / 0x009c4c60 ATVs, after the speed curve): a sensitivity s divides its group's
+  thresholds, so 2 = a wreck at half the suspension load (the six load limits: hard landings) or half the angle (pitch: nose / tail,
+  roll: sideways, yaw: the bike across its direction of travel). 0 .. 3; 0 = never (the thresholds are multiplied by 1e6). `reflex`
+  (REFLEX SAVE TIME) multiplies the wreck's weight, which is the reflex save's window (0.75 .. 1 s in the original): 0 .. 1, at 0 the
+  checker's own "negligible weight" branch runs (start the wreck and fall at once: no arrows, no flick).
+- **REFLEX SAVE** is the crash value `save` (1 = on, the original's; 0 = off; nothing else is taken). With it off, a wreck the
+  checker would have given a save window for (weight > 1e-5) does not start at all: no arrows, no fall, the ride goes on. Wrecks with
+  no window, and falls that do not come from the checker (collisions), are the original's. A toggle row on both CRASHES pages.
+- **No records, no ghosts**: any crash value set in the session (a later revert included; `g_rx_ps_wreck_tainted`, cleared by
+  rx_session_create) marks every lap with `RX_LAP_MOD_CRASHES` (64). The client refuses such laps and waypoint runs as "CRASH VALUES
+  CHANGED" (RxPractice.Invalid / RxWaypointRun.Invalid; `RxPhysicsStudio.EventCrashes` for the client's own word): not kept, no
+  ghost, STOCK or OPEN.
+- **Who**: the riders of the local players (rider + 0x1f0 >= 0), every rider with `all_vehicles`. Never in the MotoSkills tutorials
+  (`g_rx_ps_tutorial`, set by rx_session_tutorial_start: the wreck avoidance lesson needs the original's). Offline only (online play is not part of
+  this repository).
+- **Config**: core text `w <id> <factor>`; JSON `"crashes": [{"id", "value"}]`, written only when set. The catalog sends them as `W`
+  lines (id, label, default, min, max, description). They are **not** in the paramSet hash: existing configs and share codes stay
+  valid, and a client or core that does not know them ignores them. A config with only crash values is a config with changes (badge,
+  no records).
+- **Live**: the checker reads the config every frame, so rx_session_phys_set in the event is enough.
+- **Client**: the hub's CRASHES page and the live panel's CRASHES tab, each value in percent of the original's
+  (PhysicsLibrary.PercentRow: a bar in steps of 10 plus a number box for any whole percent; USS `.ou-ps-percent`); preset No Second
+  Chances (reflex 0).
+- **Test**: `core/tools/crash_values_test.c` (text: the lines are taken, clamped, refused; ride: Concord flat out, 3600 frames). Rides
+  of 2026-12-09: original 3 wrecks / 1 fall; every sensitivity 3: 19 / 9; impact 3 only: 9 / 4; every sensitivity 0.25: 0 / 1;
+  reflex 0: 3 falls, no window, no arrows. The catalog hash equals a core's without the values (31214827 on the owner's install).
+  The rides diverge after their first difference, so the counts show the direction, not a controlled ratio. Second round: REFLEX
+  SAVE off (`w save 0`): 0 wrecks / 1 fall; every sensitivity 0: 0 wrecks / 1 fall (the one fall is not the checker's).
+
 ## Not yet
 
 - The original has no ranges; the natural bounds are ours.

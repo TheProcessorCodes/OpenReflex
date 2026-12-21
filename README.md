@@ -1,7 +1,7 @@
 # OPEN REFLEX
 
-OPEN REFLEX is a fan-made, open source re-implementation of **MX vs ATV Reflex** (THQ / Rainbow Studios, 2009) for macOS and
-Windows. The game's logic is hand-written C (`core/`, the "OPEN REFLEX core") that reads the original game's own files; Unity 6
+OPEN REFLEX is a fan-made, open source re-implementation of **MX vs ATV Reflex** (THQ / Rainbow Studios, 2009) for macOS,
+Windows and Linux (experimental). The game's logic is hand-written C (`core/`, the "OPEN REFLEX core") that reads the original game's own files; Unity 6
 (`Unity/Reflex`) draws it, plays its audio and runs its menus.
 
 > **Not affiliated with, endorsed by or sponsored by THQ Nordic, Rainbow Studios or any rights holder.** MX vs ATV and Reflex are
@@ -13,12 +13,22 @@ Windows. The game's logic is hand-written C (`core/`, the "OPEN REFLEX core") th
 This is the **single-player** build. It has:
 
 - **Career**, **Race** (National, Supercross, Waypoint, Freestyle and the other event types), **Free Ride** with its challenges,
-  **Practice** (unlimited laps on your own with lap times) and **MotoSkills**
-- the **Garage** (vehicles, gear, tuning, graphics kits) and the championship weekend
-- **Physics Studio** (edit and share vehicle physics configs) and the OPEN REFLEX riding options (air helpers, Free Ride borders)
-- enhanced lighting, weather, replays and photo mode, ultrawide support
-- mods: `.rxmod` bikes, skins and kit packs (`tools/rxmod`), custom `.rxtrack` tracks (`tools/rxtrack`), and the MX vs ATV Alive
-  content importer (for players who own Alive)
+  **Practice** (unlimited laps on your own with lap times, VEHICLE TUNING on the pause page) and **MotoSkills**
+- **Split screen**: two local riders on one screen (the race setup's PLAYERS tab), top / bottom or side by side
+- the **Garage** (vehicles with SOURCE / CLASS / SORT filters, gear, tuning with slots per vehicle, graphics kits, your nation's flag) and the
+  championship weekend (qualifying, heats, LCQ and main events, track wear carried through the stages)
+- **B.R.A.A.P.**: your own race AI rosters (names, numbers, gear, per-rider skill), with 2025 / 2026 season rosters (`core/plan/BRAAP.md`)
+- **Physics Studio** (edit and share vehicle physics configs) and the OPEN REFLEX riding options (air helpers, LIP PULL, RIDER MOTION,
+  Free Ride borders, spawn markers, noclip, ANY VEHICLE ON ANY TRACK: `core/plan/ANY_VEHICLE.md`), stick response and lean inversion
+- enhanced lighting, weather (rain, snow, puddles, tyre trenches), dynamic resolution, terrain tessellation, high-detail bikes and
+  riders in races, replays and photo mode (playback speed, filters, camera keyframes), an optional HUD minimap, ultrawide support
+- mods: `.rxmod` bikes, skins, kit packs, parts and gear (`tools/rxmod`), custom `.rxtrack` tracks (`tools/rxtrack`), and importers
+  for the player's own copies of other MX vs ATV games: **MX vs ATV Alive** (tracks, bikes with their liveries and parts, rider gear,
+  engine sounds and the soundtrack), **MX vs ATV Unleashed** and **MX Unleashed** (tracks, rider gear, engine sounds and the
+  soundtrack: `core/plan/UNLEASHED_IMPORT.md`) and **MX vs ATV Untamed** (nationals, supercross, free ride maps and event courses,
+  trophy trucks, buggies and other vehicles, rider gear, engine sounds and the soundtrack: `core/plan/UNTAMED_TRACKS.md`,
+  `core/plan/UNTAMED_NATIONALS.md`, `core/plan/UNTAMED_VEHICLES.md`); OPTIONS > AUDIO > MUSIC > SOUNDTRACK plays
+  all songs or one game's alone
 
 Online play, accounts and online leaderboards are not part of this repository.
 
@@ -137,6 +147,32 @@ $env:REFLEX_OPEN_PLAYER = "C:\dev\OpenReflex\builds\windows-player\OpenReflex\Op
 The log ends with `[open-build] Succeeded Windows x64` when it worked. For the videos in the player, put an LGPL ffmpeg build
 (`ffmpeg.exe` and its DLLs, e.g. BtbN's `ffmpeg-n9.0-latest-win64-lgpl-shared` release) in an `ffmpeg` folder next to
 `OpenReflex.exe`.
+
+## Building for Linux
+
+**Linux x86-64** is a cross build that runs on macOS, Windows (Git Bash) or Linux:
+
+```bash
+core/tools/build_linux_player.sh
+```
+
+It needs Unity's "Linux Build Support (Mono)" module (Unity Hub > Installs > Add modules) and zig (`pip install ziglang`),
+which compiles the core against a fixed glibc (2.31). The player lands in `builds/linux-player/OpenReflex/`
+(`OpenReflex.x86_64`); the script's header lists the optional ffmpeg. `core/tools/linux_core_test.sh` checks the built core
+on a Linux machine or inside WSL.
+
+On Windows, `core/tools/build_windows_player_win.sh` (Git Bash) builds the Windows player: the core in WSL (step 4) and the
+player from a staged copy of the project (step 6). It needs the tools of step 1, the zlib of step 3 in `builds/windows/plugin/deps` (or
+`REFLEX_WINDOWS_DEPS`, a WSL path) and an LGPL ffmpeg (BtbN's build unpacked under `builds/thirdparty/ffmpeg-win64`, or
+`REFLEX_FFMPEG_DIR`): it stops if none is found.
+
+The Linux player is **experimental**: it starts, shows the menus and loads a track in a virtual machine, but it has had
+little riding on real Linux desktops yet. What is known so far:
+
+- Without a working Vulkan driver (a VM's software Vulkan, for example), start it with `-force-glcore`; Unity tries Vulkan first.
+- Fullscreen at a size other than the desktop's took the whole desktop session down on one VM (XWayland). If that happens,
+  run it in a window: `./OpenReflex.x86_64 -screen-fullscreen 0 -screen-width 1280 -screen-height 720`.
+- The game's videos need ffmpeg: install your distribution's `ffmpeg` package unless the build bundles one.
 
 ## Playing
 

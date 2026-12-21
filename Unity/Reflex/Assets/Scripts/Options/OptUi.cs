@@ -180,6 +180,8 @@ namespace Reflex.Port.Options
             });
             Item(row, submit != null ? () => { submit(); Show(); } : null, d => { set(Snap(get() + d * step)); Show(); });
             row.RegisterCallback<AttachToPanelEvent>(_ => Show());
+            // (as a spinner: follows a value another row changes, e.g. FRAME RATE CAP moving CUSTOM CAP)
+            row.schedule.Execute(() => { try { Show(); } catch (Exception) { } }).Every(250);
             Show();
             return row;
         }

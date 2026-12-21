@@ -337,6 +337,8 @@ namespace Reflex.Port.Content
             if (ReflexPaths.HasDrive(path)) return char.ToUpperInvariant(path[0]) + ":" + (string.IsNullOrEmpty(label) ? "" : " (" + label + ")");
             if (ReflexPaths.IsUnc(path)) return path.Substring(0, ReflexPaths.RootLength(path)).TrimEnd('\\', '/');
             if (path.StartsWith("/Volumes/", StringComparison.Ordinal)) return path.Substring(9).Split('/')[0];
+            string mount = LinuxMountOf(path);
+            if (mount != null) return "the drive " + mount.Substring(mount.LastIndexOf('/') + 1);
             return "your startup disk";
         }
 
@@ -356,7 +358,23 @@ namespace Reflex.Port.Content
             if (ReflexPaths.HasDrive(path)) return char.ToUpperInvariant(path[0]) + ":\\";
             if (ReflexPaths.IsUnc(path)) return path.Substring(0, ReflexPaths.RootLength(path));
             if (path.StartsWith("/Volumes/", StringComparison.Ordinal)) return "/Volumes/" + path.Substring(9).Split('/')[0];
-            return "/";
+            return LinuxMountOf(path) ?? "/";
+        }
+
+        /// The Linux mount a native path is on, as InstallFinder.LinuxMounts lists them ("/run/media/deck/Games", "/run/media/mmcblk0p1", "/media/x/USB",
+        /// "/mnt/data"); null for any other path.
+        static string LinuxMountOf(string path)
+        {
+            if (string.IsNullOrEmpty(path) || path[0] != '/') return null;
+            var parts = path.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && parts[0] == "mnt") return "/mnt/" + parts[1];
+            if (parts.Length >= 3 && parts[0] == "media") return "/media/" + parts[1] + "/" + parts[2];
+            if (parts.Length >= 3 && parts[0] == "run" && parts[1] == "media")
+            {
+                if (parts[2].StartsWith("mmcblk", StringComparison.OrdinalIgnoreCase)) return "/run/media/" + parts[2];
+                if (parts.Length >= 4) return "/run/media/" + parts[2] + "/" + parts[3];
+            }
+            return null;
         }
 
         /// The places the game files can go (see the file header). drives: the ready drives (Windows; null elsewhere); mounts: extra mount

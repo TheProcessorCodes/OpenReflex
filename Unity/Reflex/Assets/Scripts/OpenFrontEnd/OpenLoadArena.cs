@@ -9,8 +9,11 @@
 // Nothing heavy runs on the main thread while riding: the event's load is the core's (its worker), the event's Unity world is built after START
 // (under the black and the loading page), so the ride keeps its frame rate. The ride saves nothing (TestDrivePersistence) and rides the original
 // physics (PHYSICS STUDIO's values stay the event's).
-// Where riding cannot be (REFLEX_LOADARENA_RIDE=0, the second image could not be loaded, a custom track): the front end's compound with the
-// same card (OpenShell.LoadArena.cs).
+// Where riding cannot be (REFLEX_LOADARENA_RIDE=0, the second image could not be loaded, a community custom track of Mods/Tracks): the front
+// end's compound with the same card (OpenShell.LoadArena.cs). The imported tracks ride it as the original events do: MX vs ATV Alive's levels
+// are installed into the game files (AliveLevels: not custom tracks at all), MX vs ATV Untamed's are custom tracks of the importer's folder
+// Mods/Tracks/Untamed/ (OpenContent.IsUntamed), whose files the event's session keeps through the arena's ride (OpenReflexSimulation takes
+// the custom track's mount when the session is made, and the race scene binds the event's track again after START).
 // Fast (w-arenafast): the second image and the arena's session are made in the menus (OpenArenaWarm), so START EVENT only covers the scene
 // change with a short black and the race scene builds the ride's Unity world; the log's "[LoadArena] +<ms>" lines give each step's time.
 using System;
@@ -79,7 +82,7 @@ namespace Reflex.Port.OpenFrontEnd
         {
             if (!CanRide(out why)) return false;
             if (ev?.ev == null || setup == null) { why = "no event"; return false; }
-            if (ev.ev.trackMod != null) { why = "a custom track (its files are bound while its session starts; the arena's scene would unbind them)"; return false; }
+            if (!Ridable(ev.ev)) { why = "a community custom track (only the game's events and the imported MX vs ATV Alive / Untamed tracks ride the arena)"; return false; }
             s_began = s_markAt = startedAt; Phase = "launch";
             Mark("START EVENT: the event's session starts on its worker");
             if (!OpenArenaWarm.LoadImage(out why, out string image)) { Phase = ""; s_began = -1; why = "the core's second image: " + why; return false; }
@@ -87,9 +90,10 @@ namespace Reflex.Port.OpenFrontEnd
             var selection = Selection(ev, setup);
             Mark("the core's second image " + image);
             // the arena's session: the one kept warm in the menus, else started now (before the black and the scene change, not after them)
-            if (!OpenArenaWarm.Claim(selection, out string session)) session = "the race scene starts it (" + session + ")";
+            if (!OpenArenaWarm.Claim(selection, ev.ev, out string session)) session = "the race scene starts it (" + session + ")";
             Mark("the arena's session " + session);
-            var run = ReflexGarage.TestDrive.Begin();
+            var loading = ev.ev;
+            var run = ReflexGarage.TestDrive.Begin(stamp => ArenaEvent(stamp, loading));
             Debug.Log("[LoadArena] " + ev.key + ": the test-ride arena while it loads (the core's second image " + RxNativeLoader.ArenaPath + (selection != null ? ", vehicle " + selection.vehicleId : ", the equipped vehicle") + ")");
             OpenTestRideCurtain.Close("LOADING", (ev.typeName + "  ·  " + ev.locationName).Trim(' ', '·'), () =>
             {
@@ -98,6 +102,55 @@ namespace Reflex.Port.OpenFrontEnd
             }, CurtainSeconds);
             return true;
         }
+
+        /// The Untamed import's Loading Compound (OPTIONS > OPEN REFLEX > LOADING COMPOUND UNTAMED, issue #145), its folder under Mods/Tracks.
+        public const string UntamedCompoundId = "Untamed/compound";
+
+        /// An event whose load the arena can be ridden through: the game's own events (the Alive and Unleashed levels too: installed into the game
+        /// files, no TrackMod) and the MX vs ATV Untamed importer's tracks (Mods/Tracks/Untamed/, OpenContent.IsUntamed: the importer's output,
+        /// read the same way every time). A community track of Mods/Tracks is not: it still loads behind the front end's compound, as before.
+        /// The event's custom track files are safe from the arena's ride since the session takes its mount when it is made (OpenReflexSimulation:
+        /// mountLevel / mountFolder) and the race scene binds the event's track again after START (ReflexEventSelect.Awake, before its world).
+        public static bool Ridable(ReflexEvents.Event ev) => ev != null && (ev.trackMod == null || OpenContent.IsUntamed(ev.trackMod));
+
+        /// The ride's event: the garage's test drive in the UI world (UI_Compound), or with LOADING COMPOUND UNTAMED (and the Untamed import's
+        /// Loading Compound installed and ridable) that track's Free Ride under the test drive's key: a plain Free Ride of a custom track in the
+        /// core's second image (no test drive in the core: OriginalWorldRuntime.CreateOpen), its files bound by the race scene (ReflexEventSelect).
+        /// loading: the event the ride waits for (null: none known, the menus' warm session for no card). The Untamed Loading Compound's own event
+        /// never gets here with UNTAMED chosen: it loads with no compound at all, as DISABLE COMPOUND (SkipsArena; the owner's call: not the Reflex
+        /// compound instead).
+        /// (Other Untamed tracks on the compound's level stem, Beta_Fmx_Track_Slot_1, ride beside it: each session mounts its own folder in its
+        /// own core image, and the client's files are routed by the bound track's id, rebound by each race scene.)
+        public static ReflexEvents.Event ArenaEvent(string stamp, ReflexEvents.Event loading)
+        {
+            var ev = UntamedCompound();
+            if (ev == null) return ReflexGarage.TestDrive.EventOf(stamp);
+            var copy = ev.Copy();
+            copy.key = ReflexGarage.TestDrive.KeyPrefix + stamp;
+            return copy;
+        }
+
+        /// The Untamed Loading Compound's Free Ride when LOADING COMPOUND is UNTAMED and the track is installed (else null: the Reflex compound).
+        public static ReflexEvents.Event UntamedCompound()
+        {
+            if (!ReflexSettings.LoadingCompoundUntamed) return null;
+            try
+            {
+                foreach (var e in TrackMods.Events)
+                    if (e.trackMod != null && e.trackMod.Ok && e.spec.type == "FreeRide" && string.Equals(e.trackMod.id, UntamedCompoundId, StringComparison.OrdinalIgnoreCase)) return e;
+            }
+            catch (Exception e) { Debug.LogWarning("[LoadArena] the Untamed Loading Compound: " + e.Message); }
+            if (!s_compoundMissingLogged) { s_compoundMissingLogged = true; Debug.Log("[LoadArena] LOADING COMPOUND is UNTAMED but Mods/Tracks/" + UntamedCompoundId + " is not installed: the Reflex compound is ridden"); }
+            return null;
+        }
+        static bool s_compoundMissingLogged;
+
+        /// LOADING COMPOUND UNTAMED and the event IS the Untamed Loading Compound: no compound while it loads (the full-screen loading screen, as
+        /// DISABLE COMPOUND does: OpenShell's START EVENT), and none kept warm for its card (OpenArenaWarm.Tick).
+        public static bool SkipsArena(ReflexEvents.Event ev) => IsUntamedCompound(ev) && UntamedCompound() != null;
+
+        /// An event of the Untamed import's Loading Compound (its track's id, not its level stem: other Untamed tracks share Beta_Fmx_Track_Slot_1).
+        static bool IsUntamedCompound(ReflexEvents.Event ev) => ev?.trackMod != null && string.Equals(ev.trackMod.id, UntamedCompoundId, StringComparison.OrdinalIgnoreCase);
 
         /// A step of the launch in the log: "[LoadArena] +<ms since START EVENT> ms  <step>  (<ms since the step before>)", from START EVENT until
         /// the ride is in full view (a player's log shows where the time went).

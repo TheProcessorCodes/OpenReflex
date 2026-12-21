@@ -22,10 +22,15 @@ void rx_restored_champ_player_name(uint32_t row, char* out, uint32_t capacity); 
  * call it: their classes and the game are then the original's. */
 void rx_restored_champ_timed_arm(float seconds, int32_t extra);
 /* the clock of the session's stage (activity A, the local player's; 0: none): 1 when a timed stage was armed */
-struct rx_restored_champ_clock { float seconds, elapsed, expired_at, flag_at; int32_t expired, flag, extra, num_laps; };
+struct rx_restored_champ_clock { float seconds, elapsed, expired_at, flag_at; int32_t expired, flag, extra, num_laps; float hold_until; };
 int rx_restored_champ_timed_state(rx_addr act, struct rx_restored_champ_clock* out);
 /* a driver's completed laps when it finished (it rides on after the flag and its count goes on), -1 when not finished / not timed */
 int32_t rx_restored_champ_timed_finish_laps(rx_addr act, rx_addr driver);
+/* the flag is out on the armed timed stage (every rider finishes at its next crossing) */
+int rx_restored_champ_timed_flagged(void);
+/* (the owner's rule: a SPAWN MARKER after the practice's clock ends the rider's lap) driver of act finished now with the laps it has;
+ * 1 done, 0 no flag / not a driver of act / not racing */
+int rx_restored_champ_timed_end_driver(rx_addr act, rx_addr driver);
 
 /* The original's activity enum of an ActivityName (005964b0) of a guest string. */
 uint32_t rx_restored_champ_type_of(rx_addr name);

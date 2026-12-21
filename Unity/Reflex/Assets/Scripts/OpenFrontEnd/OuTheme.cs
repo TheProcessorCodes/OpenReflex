@@ -66,11 +66,12 @@ namespace Reflex.Port.OpenFrontEnd
         }
 
         /// A section title inside a page (the garage's / setup's).
-        public static void Section(VisualElement parent, string title)
+        public static VisualElement Section(VisualElement parent, string title)
         {
             var head = OuUi.Div(parent.childCount == 0 ? "ou-section ou-section-first" : "ou-section", parent);
             Backdrop(OuUi.Div("ou-section-mark", head));
             OuUi.Text(title.ToUpperInvariant(), "ou-section-title", head);
+            return head;
         }
 
         /// A summary chip (the setup's cards): a label, a value under it.

@@ -1,5 +1,5 @@
 // The levels of the open garage (OpenShell.Garage.cs is the frame and the way up and down):
-//   GARAGE > VEHICLE > MY RIDES > class > vehicle             (GarageMyRides.lua: the types, then their models)
+//   GARAGE > VEHICLE > MY RIDES > class > vehicle             (GarageMyRides.lua: the types, then their models; the list's filters: OpenShell.GarageFilters.cs)
 //   GARAGE > VEHICLE > part type > product line > item         (GarageVehicleCustomize.lua: part types, primary list, secondary list)
 //   GARAGE > VEHICLE > ENGINE SOUND (a row) / VEHICLE TUNING
 //   GARAGE > RIDER > NAME & NUMBER
@@ -30,18 +30,22 @@ namespace Reflex.Port.OpenFrontEnd
                 case GKind.Home: GarageHomeLevel(); return true;
                 case GKind.Rider: GarageRiderLevel(); return true;
                 case GKind.Identity: GarageIdentityRows(); return true;
+                case GKind.Nation: GarageNationLevel(); return true;
                 case GKind.GearSection: return GarageGearSectionLevel(l.a);
                 case GKind.GearLine: return GarageGearLineLevel(l.a, l.b);
                 case GKind.ProRiders: GarageProRidersPage(); return true;
                 case GKind.Vehicle: GarageVehicleLevel(); return true;
                 case GKind.Classes: GarageClassesLevel(); return true;
-                case GKind.Models: return GarageModelsLevel(l.a);
+                case GKind.Models: return GarageModelsLevel(l);
                 case GKind.PartSection: return GaragePartSectionLevel(l.a);
                 case GKind.PartLine: return GaragePartLineLevel(l.a, l.b);
                 case GKind.Tuning: GarageTuningPage(); return true;
+                case GKind.BikeTable: GarageBikeTablePage(l); return true;   // (OpenShell.BikeTable.cs)
                 case GKind.RiderPresets: GaragePresetList(false); return true;
                 case GKind.BikePresets: GaragePresetList(true); return true;
                 case GKind.Preset: return GaragePresetPage(l.a == 1, l.b);
+                case GKind.RimPicker: return GarageRimPickerLevel(l.a);   // (OpenShell.RimPicker.cs)
+                case GKind.PlateColor: return GaragePlateColorLevel(l.a);   // (OpenShell.PlateColors.cs)
             }
             return false;
         }
@@ -55,14 +59,18 @@ namespace Reflex.Port.OpenFrontEnd
                 case GKind.Home: return OpenContent.Str("STR_GARAGE", "GARAGE").ToUpperInvariant();
                 case GKind.Rider: return OpenContent.Str("STR_GARAGE_RIDER", "RIDER").ToUpperInvariant();
                 case GKind.Identity: return "NAME & NUMBER";
+                case GKind.Nation: return "NATION";
                 case GKind.GearSection: return OpenGarageData.GearTypes().FirstOrDefault(t => t.id == l.a).name ?? "GEAR";
-                case GKind.PartSection: return OpenGarageData.PartTypes(OpenGarageData.Equipped).FirstOrDefault(t => t.id == l.a).name ?? "PART";
+                case GKind.PartSection: return l.a >= RxSlotBase ? GarageRxSlotName(l.a) : OpenGarageData.PartTypes(OpenGarageData.Equipped).FirstOrDefault(t => t.id == l.a).name ?? "PART";
                 case GKind.GearLine: case GKind.PartLine: return OpenGarageData.Title(l.b, "LINE").ToUpperInvariant();
                 case GKind.ProRiders: return OpenContent.Str("STR_PRO_RIDERS", "PRO RIDERS").ToUpperInvariant();
                 case GKind.Vehicle: return "VEHICLE";
                 case GKind.Classes: return OpenContent.Str("STR_GARAGE_VEHICLE_MYRIDES", "MY RIDES").ToUpperInvariant();
-                case GKind.Models: return l.a == ModdedOnly ? "MODDED BIKES" : l.a < 0 ? "ALL VEHICLES" : OpenGarageData.TypeName(l.a).ToUpperInvariant();
+                case GKind.Models: return l.a == ModdedOnly ? "MODDED BIKES" : l.a >= 0 ? OpenGarageData.TypeName(l.a).ToUpperInvariant() : GarageListTitle();
                 case GKind.Tuning: return OpenContent.Str("STR_GARAGE_VEHICLE_TUNE", "VEHICLE TUNING").ToUpperInvariant();
+                case GKind.RimPicker: return "CUSTOM COLOR";
+                case GKind.PlateColor: return PlateColorWhat(l.a);
+                case GKind.BikeTable: return "COMPARISON TABLE";
                 case GKind.RiderPresets: return "RIDER PRESETS";
                 case GKind.BikePresets: return "BIKE PRESETS";
                 case GKind.Preset:
@@ -80,13 +88,17 @@ namespace Reflex.Port.OpenFrontEnd
                 case GKind.Home: return "CHOOSE WHAT TO CHANGE";
                 case GKind.Rider: return OpenGarageData.Pro ? "RIDING AS A PRO RIDER: HIS GEAR IS HIS OWN" : "CHOOSE WHAT TO CHANGE";
                 case GKind.Identity: return "ON THE MOTOCARD, THE JERSEY AND THE PLATES";
+                case GKind.Nation: return "YOUR FLAG, LEFT OF YOUR NAME";
                 case GKind.GearSection: case GKind.PartSection: return "CHOOSE A BRAND / MODEL";
                 case GKind.GearLine: case GKind.PartLine: return "CHOOSE A COLOR / STYLE  ·  " + OuGlyphs.Retarget(OuUi.KeySubmit).ToUpperInvariant() + " TO EQUIP";
                 case GKind.ProRiders: return "WHO RIDES: YOUR RIDER OR A PRO";
                 case GKind.Vehicle: return OpenGarageData.Pro ? "RIDING AS A PRO RIDER: HIS VEHICLE IS HIS OWN" : "RIDING  " + GarageBikeTitle(OpenGarageData.EquippedModel, OpenGarageData.Equipped);
                 case GKind.Classes: return "CHOOSE A CLASS";
-                case GKind.Models: return "CHOOSE A VEHICLE  ·  " + OuGlyphs.Retarget(OuUi.KeySubmit).ToUpperInvariant() + " TO RIDE IT";
-                case GKind.Tuning: return "LEFT / RIGHT SLIDES TOWARD THE WORD ON THAT SIDE  ·  SAVED AT ONCE";
+                case GKind.Models: return GarageListSub();
+                case GKind.Tuning: return "LEFT / RIGHT SLIDES TOWARD THE WORD ON THAT SIDE  ·  SAVED TO THE SELECTED TUNE";
+                case GKind.BikeTable: return "HOW FAR EVERY MACHINE TUNES WITH ITS BEST PARTS";
+                case GKind.RimPicker: return "PICK A SWATCH OR SET RED / GREEN / BLUE  ·  SAVED AT ONCE";
+                case GKind.PlateColor: return (l.a == 1 ? "THE NUMBER" : "THE NAME") + " ON YOUR JERSEY / CHEST PROTECTOR  ·  SAVED AT ONCE";
                 case GKind.RiderPresets: return "SAVE THE LOOK YOU WEAR NOW, OR LOAD ONE YOU SAVED";
                 case GKind.BikePresets: return "SAVE THE BIKE SETUP YOU RIDE NOW, OR LOAD ONE YOU SAVED";
                 case GKind.Preset: return l.a == 1 ? "BIKE PRESET  ·  LOAD, RENAME, SAVE OVER OR DELETE IT" : "RIDER PRESET  ·  LOAD, RENAME, SAVE OVER OR DELETE IT";
@@ -170,6 +182,7 @@ namespace Reflex.Port.OpenFrontEnd
         {
             if (!CoreGarageProfile.SetUnlockEverything(enabled)) { GarageStatus((CoreGarageProfile.Error ?? "The profile could not be switched.").ToUpperInvariant()); return; }
             ReflexProfile.Open();
+            TuningModeChanged();   // ACCURATE TUNING: this mode's setups settled as the one-time question was answered (OpenShell.TuningNotice.cs)
             if (garageStack.Count > 0) garageStack[garageStack.Count - 1].focus = "garage-unlock-everything";
             ResumeGarage();
         }
@@ -208,6 +221,14 @@ namespace Reflex.Port.OpenFrontEnd
 
         void GarageRiderLevel()
         {
+            if (!OpenGarageData.Pro && OpenGarageData.GearTypes().Count > 0)
+                GarageSearchBar(garageRows, "SEARCH ALL GEAR", () => GarageSearchRefill(GarageRiderBody));   // (every gear type at once: OpenShell.GarageSearch.cs)
+            GarageRiderBody();
+        }
+
+        void GarageRiderBody()
+        {
+            if (GarageSearchWords(GTop?.query).Length > 0) { GarageRiderSearchResults(); return; }
             bool pro = OpenGarageData.Pro;
             string number = OpenGarageData.Tab("PlayerRider").Str("Number", 0) ?? "";
             string jersey = OpenGarageData.Tab("PlayerRider").Str("Name", 0) ?? "";
@@ -271,11 +292,26 @@ namespace Reflex.Port.OpenFrontEnd
             if (ty.name == null) return false;
             var groups = OpenGarageData.Groups(OpenGarageData.GearItems(type));
             if (groups.Count == 0) { GarageNote("Nothing to wear here."); return true; }
+            void Body()
+            {
+                var shown = GarageSearchGroups(groups, ty.name);
+                if (shown.Count == 0) { GarageSearchEmpty(); return; }
+                GarageGearGroupCards(type, ty.name, ty.factory, shown);
+            }
+            GarageSearchBar(garageRows, "SEARCH " + ty.name.ToUpperInvariant(), () => GarageSearchRefill(Body));   // (OpenShell.GarageSearch.cs)
+            groups = GarageGameChips(groups, GarageGearGame);   // (ALL, then the games the pieces come from: OpenShell.GarageGames.cs)
+            Body();
+            return true;
+        }
+
+        /// A gear type's brands / models as cards: a line leads down to its styles, a single piece is equipped / bought here.
+        void GarageGearGroupCards(int type, string typeName, string factory, List<GarageGroup> groups)
+        {
             foreach (var g in groups)
             {
                 if (!g.IsLine)
                 {
-                    GarageItemCard(g.item, ty.name, false, OpenGarageData.EquipGear, it => GarageGearItemPreview(type, ty.factory, it));
+                    GarageItemCard(g.item, typeName, false, OpenGarageData.EquipGear, it => GarageGearItemPreview(type, factory, it));
                     continue;
                 }
                 var grp = g;
@@ -283,11 +319,10 @@ namespace Reflex.Port.OpenFrontEnd
                 var card = GarageLineCard(grp, worn, () => GarageEnter(GKind.GearLine, type, grp.line));
                 card.RegisterCallback<FocusInEvent>(_ =>
                 {
-                    GarageGearEquippedPreview(type, ty.factory, false);
-                    GarageLineSubject(grp, ty.name, worn, false);
+                    GarageGearEquippedPreview(type, factory, false);
+                    GarageLineSubject(grp, typeName, worn, false);
                 });
             }
-            return true;
         }
 
         /// The items of a gear product line (the original's secondary list): the colours / styles; focused = previewed, A = equip or buy.
@@ -315,6 +350,8 @@ namespace Reflex.Port.OpenFrontEnd
             if (g.AnyNew) pills.Add(("NEW", "warn"));
             if (g.AnyDlc) pills.Add(("DLC", null));
             if (mod || g.items.Any(i => i.kit != null && !i.kit.pack.builtIn)) pills.Add(("MOD", "mod"));   // (a gear / kit pack's pieces in the line; the built-in GEICO kits are DLC)
+            var rxLine = g.items.FirstOrDefault(i => i.rx != null)?.rx;
+            if (rxLine != null) pills.Add((rxLine.Source, "mod"));   // (a line of imported MX vs ATV Alive / Untamed / Unleashed gear: Content/RxGear.cs)
             var card = GarageCard("garage-line-" + g.line, g.title.ToUpperInvariant(), sub, true, GarageBrandLogo(g.line), enter, pills.ToArray());
             card.EnableInClassList("ou-gcard-off", owned == 0);
             return card;
@@ -335,6 +372,7 @@ namespace Reflex.Port.OpenFrontEnd
             else if (from > 0) OuUi.Text("FROM " + from.ToString("N0") + " CREDITS", "ou-badge", garageBadges);
             var logo = GarageBrandLogo(g.line);
             if (logo) { var l = OuUi.Div("ou-stage-brand", garageBadges); l.style.backgroundImage = logo; }
+            GarageStudioCardShown(true);
         }
 
         /// An item's card (a piece of gear or a part): EQUIPPED / OWNED / its price / LOCKED; focused = preview(item) on the stage, A = equip
@@ -349,6 +387,7 @@ namespace Reflex.Port.OpenFrontEnd
             if (item.dlc) pills.Add(("DLC", null));
             mod |= item.kit != null && !item.kit.pack.builtIn;   // a gear / kit pack's piece (KitPacks): tagged MOD, its pack named under it (the built-in GEICO kits: DLC only)
             if (mod) pills.Add(("MOD", "mod"));
+            if (item.rx != null) pills.Add((item.rx.Source, "mod"));   // a "gear" .rxmod piece: the imported MX vs ATV Alive / Untamed / Unleashed gear (ALIVE / UNTAMED / UNLEASHED)
             string sub = inLine ? null : (!string.IsNullOrEmpty(item.line) ? item.line : OpenGarageData.BrandName(item.product))?.ToUpperInvariant();
             if (item.kit != null && !item.kit.pack.builtIn)
             {   // (a long folder name is cut: "ALPINESTARSHUNTERLAWRENCELEPURPLEGEAR" ran under the pills)
@@ -457,7 +496,8 @@ namespace Reflex.Port.OpenFrontEnd
 
         static string CleanLetters(string s, bool spaces) => new string((s ?? "").ToUpperInvariant().Where(c => char.IsLetterOrDigit(c) || spaces && (c == ' ' || c == '-' || c == '_')).ToArray()).Trim();
 
-        /// NAME (the motocard's name the hub and the results show), JERSEY NAME (8 letters / digits on the jersey) and NUMBER (the jersey's
+        /// NAME (the motocard's name the hub and the results show), JERSEY NAME (up to ReflexPlateRaster.MaxName letters / digits / spaces on
+        /// the jersey; the original's 8, a longer name runs off the jersey at both ends, centred) and NUMBER (the jersey's
         /// and the plates', 1..999): the PlayerRider row's Name / Number as the motocard's pages write them.
         void GarageIdentityRows()
         {
@@ -466,15 +506,61 @@ namespace Reflex.Port.OpenFrontEnd
                 string was = ReflexProfile.HasPersona ? ReflexProfile.Persona : null;
                 ReflexProfile.Persona = v; GarageStageHeader();
             }, 16);
-            GarageTextRow("JERSEY NAME", "garage-jersey-name", () => OpenGarageData.Tab("PlayerRider").Str("Name", 0) ?? "", false, v =>
+            GarageTextRow("JERSEY NAME", "garage-jersey-name", () => OpenGarageData.Tab("PlayerRider").Str("Name", 0) ?? "", true, v =>
             {
+                v = v.Replace('-', ' ').Replace('_', ' ');   // (the jersey font draws letters, digits and spaces)
                 if (!CoreGarageProfile.SetRiderText("Name", v)) { GarageStatus((CoreGarageProfile.Error ?? "The name could not be saved.").ToUpperInvariant()); return; }
                 ReflexProfile.Open(); GarageStatus("JERSEY NAME SAVED"); GarageStageHeader(); GaragePlatesChanged();
-            }, 8);
+            }, ReflexPlateRaster.MaxName);
             GarageNumberRow();
+            GarageNationCard();
             GarageHideNumberRow("HIDE NUMBER · BIKE", "garage-hide-bike-number", () => ReflexPlateText.HideBikeSetting, v => ReflexPlateText.HideBikeSetting = v, OpenGarageStage.Shot.Front, "BIKE NUMBER");
             GarageHideNumberRow("HIDE NUMBER · GEAR", "garage-hide-gear-number", () => ReflexPlateText.HideRiderSetting, v => ReflexPlateText.HideRiderSetting = v, OpenGarageStage.Shot.Torso, "GEAR NUMBER");
-            GarageNote("NAME is the motocard's (the hub, the results, the leaderboards). JERSEY NAME and NUMBER are printed on your jersey and plates. HIDE NUMBER leaves the number off your bike's plates or your jersey / chest protector (the jersey name stays), in races too.");
+            GarageHideNumberRow("HIDE NAME · GEAR", "garage-hide-gear-name", () => ReflexPlateText.HideNameSetting, v => ReflexPlateText.HideNameSetting = v, OpenGarageStage.Shot.Torso, "GEAR NAME");
+            GaragePlateColorCard(0);
+            GaragePlateColorCard(1);
+            GarageNote("NAME is the motocard's (the hub, the results); NATION puts your flag left of it. JERSEY NAME and NUMBER are printed on your jersey and plates. HIDE NUMBER leaves the number off your bike's plates or your jersey / chest protector, HIDE NAME leaves the jersey name off (for gear skins that print their own), in races too. NAME COLOR and NUMBER COLOR paint the name and the number on your jersey / chest protector, each its own color or gradient, with or without the gear's outline.");
+        }
+
+        /// NATION: a card with the nation's flag and name; A opens the NATION level (every nation, NONE first).
+        void GarageNationCard()
+        {
+            string code = Reflex.Port.Options.ReflexSettings.Nation;
+            var card = GarageCard("garage-nation", "NATION", code.Length > 0 ? RxNations.NameOf(code).ToUpperInvariant() : "NONE  ·  NO FLAG", true, null, () => GarageEnter(GKind.Nation));
+            GarageFlagSlot(card, code);
+            card.RegisterCallback<FocusInEvent>(_ => GarageEquippedPreview(OpenGarageStage.Shot.Rider, false));
+        }
+
+        /// A card's flag, left of its title (an empty slot of the same size for NONE, so the names line up).
+        static void GarageFlagSlot(VisualElement card, string code)
+        {
+            var slot = new VisualElement { pickingMode = PickingMode.Ignore };
+            slot.AddToClassList("ou-gcard-flag");
+            card.Insert(0, slot);
+            OuFlags.Add(slot, code, "ou-gcard-flag-img");
+        }
+
+        /// NATION (GARAGE > RIDER > NAME & NUMBER > NATION): NONE, then every nation by name, the current one marked and focused. A picks it:
+        /// saved at once (ReflexSettings.Nation), and the garage goes back up to NAME & NUMBER.
+        void GarageNationLevel()
+        {
+            string now = Reflex.Port.Options.ReflexSettings.Nation;
+            void Pick(string code)
+            {
+                code = RxNations.Clean(code);
+                Reflex.Port.Options.ReflexSettings.Nation = code; Reflex.Port.Options.ReflexSettings.Save();
+                GarageUp();
+                GarageStatus(code.Length > 0 ? "NATION SAVED  ·  " + RxNations.NameOf(code).ToUpperInvariant() : "NATION CLEARED  ·  NO FLAG");
+            }
+            var none = GarageCard("garage-nation-none", "NONE", "NO FLAG BESIDE YOUR NAME", () => Pick(""), now.Length == 0 ? ("CURRENT", "good") : default);
+            GarageFlagSlot(none, "");
+            for (int i = 0; i < RxNations.Count; i++)
+            {
+                string code = RxNations.Code(i);
+                var card = GarageCard("garage-nation-" + code, RxNations.Name(i).ToUpperInvariant(), null, () => Pick(code), code == now ? ("CURRENT", "good") : default);
+                GarageFlagSlot(card, code);
+            }
+            if (GTop != null && GTop.focus == null) GTop.focus = now.Length > 0 ? "garage-nation-" + now : "garage-nation-none";
         }
 
         /// HIDE NUMBER (bike / gear): the client save's choice (ReflexPlateText.HideBikeSetting / HideRiderSetting), drawn at once on the stage
@@ -637,6 +723,9 @@ namespace Reflex.Port.OpenFrontEnd
 
             OuTheme.Section(garageRows, OpenContent.Str("STR_GARAGE_VEHICLE_CUSTOMIZE", "CUSTOMIZE VEHICLE").ToUpperInvariant());
             var types = OpenGarageData.PartTypes(vehicle);
+            // a .rxmod bike (an imported Alive vehicle, a bike mod): its own parts, then only the original types that still work on it (OpenShell.GarageRxParts.cs)
+            var rxBike = GarageRxBike(model);
+            if (rxBike != null) { types = GarageRxCustomize(rxBike, vehicle, model); if (types.Count == 0) return; }
             if (types.Count == 0) { GarageNote("This vehicle has no parts to change."); return; }
             var mod = BikeMods.ChosenFor(model);
             var tables = mod != null ? OpenGarageData.PartTables() : null;
@@ -649,7 +738,9 @@ namespace Reflex.Port.OpenFrontEnd
                 var pills = new List<(string, string)>();
                 if (items.Any(i => i.isNew && !i.locked)) pills.Add(("NEW", "warn"));
                 if (mod != null && item != null && OpenGarageData.PartIsMod(mod, tables, item.id)) pills.Add(("MOD", "mod"));
-                var card = GarageCard("garage-part-" + type.id, type.name, GarageItemName(item), true, GarageBrandLogo(item?.parent >= 0 ? item.parent : item?.product ?? -1),
+                string wornName = GarageItemName(item);
+                if (OpenGarageData.IsRimType(type.id) && RimColors.Get(model) is float[] rim) wornName = "CUSTOM  ·  " + RimColors.Name(rim) + "  ·  " + wornName;   // (issue #50: a custom rim colour over the wheel set)
+                var card = GarageCard("garage-part-" + type.id, type.name, wornName, true, GarageBrandLogo(item?.parent >= 0 ? item.parent : item?.product ?? -1),
                     () => GarageEnter(GKind.PartSection, type.id), pills.ToArray());
                 card.RegisterCallback<FocusInEvent>(_ =>
                 {
@@ -683,20 +774,28 @@ namespace Reflex.Port.OpenFrontEnd
         {
             int vehicle = OpenGarageData.Equipped, model = OpenGarageData.EquippedModel;
             var parts = OpenGarageData.EquippedPartIds(vehicle);
-            GarageShow("part:" + model + ":" + string.Join(",", parts) + ":" + item.type + ":" + item.id, () => (OpenGarageData.BikeWithPart(model, parts, item.id), null, false), PartShot(factory), false);
+            bool stockRim = OpenGarageData.IsRimType(item.type);   // (a stock wheel set in view: its own colour, not the CUSTOM one)
+            GarageShow("part:" + model + ":" + string.Join(",", parts) + ":" + item.type + ":" + item.id + (stockRim ? ":stock" : ""), () =>
+            {
+                var b = OpenGarageData.BikeWithPart(model, parts, item.id);
+                if (stockRim && b?.rimColor != null) { b = b.Clone(); b.rimColor = null; }
+                return (b, null, false);
+            }, PartShot(factory), false);
         }
 
         bool GaragePartSectionLevel(int type)
         {
+            if (type >= RxSlotBase) return GarageRxPartSection(type);   // (a .rxmod bike's own slot: OpenShell.GarageRxParts.cs)
             if (OpenGarageData.Pro) return false;
             int vehicle = OpenGarageData.Equipped, model = OpenGarageData.EquippedModel;
-            var ty = OpenGarageData.PartTypes(vehicle).FirstOrDefault(t => t.id == type);
+            var ty = GarageListedPartTypes(vehicle, model).FirstOrDefault(t => t.id == type);   // (on a .rxmod bike: only the original types that work on it)
             if (ty.name == null) return false;
             var mod = BikeMods.ChosenFor(model);
             var tables = mod != null ? OpenGarageData.PartTables() : null;
             bool IsMod(GarageItem it) => mod != null && OpenGarageData.PartIsMod(mod, tables, it.id);
             Func<GarageItem, bool> equip = it => OpenGarageData.EquipPart(vehicle, it, ty.tuning);
             var groups = OpenGarageData.Groups(OpenGarageData.PartItems(model, vehicle, type));
+            if (OpenGarageData.IsRimType(type)) GarageRimCustomCard(type, ty.name, ty.factory);   // CUSTOM first (issue #50: OpenShell.RimPicker.cs)
             if (groups.Count == 0) { GarageNote("Nothing to fit here."); return true; }
             foreach (var g in groups)
             {
@@ -711,6 +810,7 @@ namespace Reflex.Port.OpenFrontEnd
                 });
             }
             if (ty.tuning != null && ty.tuning.Length > 0) GarageNote("A " + ty.name + " brings " + ty.tuning.ToUpperInvariant() + " points to tune in VEHICLE TUNING.");
+            if (GarageRxBike(model) is RxModBike rxOn) GarageNote("Fitted to the " + GarageOriginalTitle(model) + " that " + GarageRxBikeName(rxOn) + " rides as: it is not drawn on this bike.");
             if (groups.Any(g => g.items.Any(i => i.kit != null)) && BikeMods.ChosenFor(model) != null)
                 GarageNote("KIT PACKS are made for the original bike: on " + BikeMods.Title(BikeMods.ChoiceFor(model)) + " the mod's own kit shows (pick the original bike's card in MY RIDES to see them).");
             GarageKitNotes(true);
@@ -721,12 +821,13 @@ namespace Reflex.Port.OpenFrontEnd
         {
             if (OpenGarageData.Pro) return false;
             int vehicle = OpenGarageData.Equipped, model = OpenGarageData.EquippedModel;
-            var ty = OpenGarageData.PartTypes(vehicle).FirstOrDefault(t => t.id == type);
+            var ty = GarageListedPartTypes(vehicle, model).FirstOrDefault(t => t.id == type);
             if (ty.name == null) return false;
             var items = OpenGarageData.PartItems(model, vehicle, type).Where(i => i.parent == line).ToList();
             if (items.Count == 0) return false;
             var mod = BikeMods.ChosenFor(model);
             var tables = mod != null ? OpenGarageData.PartTables() : null;
+            if (OpenGarageData.IsRimType(type)) GarageRimCustomCard(type, ty.name, ty.factory);   // CUSTOM first here too (issue #50)
             foreach (var it in items)
                 GarageItemCard(it, ty.name, true, x => OpenGarageData.EquipPart(vehicle, x, ty.tuning), x => GaragePartItemPreview(ty.factory, x), true, mod != null && OpenGarageData.PartIsMod(mod, tables, it.id));
             return true;
@@ -757,86 +858,17 @@ namespace Reflex.Port.OpenFrontEnd
 
         // ================================================================================================ MY RIDES
 
-        /// The vehicle classes (GarageMyRides' types, in its order), then the modded bikes and every vehicle at once.
-        void GarageClassesLevel()
-        {
-            bool pro = OpenGarageData.Pro;
-            var all = OpenGarageData.Vehicles();
-            int equippedType = pro ? -1 : all.FirstOrDefault(v => v.equipped)?.type ?? -1;
-            foreach (var type in all.Select(v => v.type).Distinct().ToList())
-            {
-                int t = type;
-                var of = all.Where(v => v.type == t).ToList();
-                var eq = of.FirstOrDefault(v => v.equipped);
-                int owned = of.Count(v => v.owned);
-                string sub = (eq != null ? "RIDING  " + GarageBikeTitle(eq.id, eq.playerVehicle) + "  ·  " : "") + owned + " OWNED  ·  " + of.Count + " IN ALL";
-                var pills = new List<(string, string)>();
-                if (t == equippedType) pills.Add(("EQUIPPED", "good"));
-                if (of.Any(v => v.isNew && !v.locked)) pills.Add(("NEW", "warn"));
-                var card = GarageCard("garage-class-" + t, OpenGarageData.TypeName(t).ToUpperInvariant(), sub, true, null, () => GarageEnter(GKind.Models, t), pills.ToArray());
-                card.EnableInClassList("ou-gcard-off", owned == 0);
-                card.RegisterCallback<FocusInEvent>(_ => GarageEquippedPreview(OpenGarageStage.Shot.Overview, false));
-            }
-            OuTheme.Section(garageRows, "MORE");
-            if (BikeMods.All.Count > 0)
-            {
-                OpenGarageData.LogModCoverage(all);
-                int n = all.Sum(v => OpenGarageData.ModsOfModel(v.id).Count);
-                var mods = GarageCard("garage-class-mods", "MODDED BIKES", n + " BIKE MOD MODELS  ·  MODS/BIKES", true, null, () => GarageEnter(GKind.Models, ModdedOnly), ("MOD", "mod"));
-                mods.RegisterCallback<FocusInEvent>(_ => GarageEquippedPreview(OpenGarageStage.Shot.Overview, false));
-            }
-            var every = GarageCard("garage-class-all", "ALL VEHICLES", all.Count(v => v.owned) + " OWNED  ·  " + all.Count + " IN ALL  ·  EVERY CLASS", true, null, () => GarageEnter(GKind.Models, -1));
-            every.RegisterCallback<FocusInEvent>(_ => GarageEquippedPreview(OpenGarageStage.Shot.Overview, false));
-        }
-
-        /// The vehicles of a class (-1 every class, ModdedOnly the modded bikes); under each covered bike's own card one card per installed bike
-        /// mod that has its chassis: a vehicle of its own, named as the mod names it (mod.ini [Bikes]), owned and priced as the base bike.
-        bool GarageModelsLevel(int cls)
-        {
-            var all = OpenGarageData.Vehicles();
-            if (cls >= 0 && !all.Any(v => v.type == cls)) return false;
-            if (BikeMods.All.Count > 0) OpenGarageData.LogModCoverage(all);
-            var entries = new List<GarageItem>();
-            foreach (var v in all.Where(v => cls < 0 || v.type == cls))
-            {
-                if (cls != ModdedOnly) entries.Add(v);
-                foreach (var m in OpenGarageData.ModsOfModel(v.id)) entries.Add(ModCard(v, m));
-            }
-            if (cls == ModdedOnly && entries.Count == 0) { GarageNote("No installed bike mod has a chassis for a bike in this garage (Mods/Bikes)."); return true; }
-            // a bike of a class of its own (an imported Alive 50cc / 650: its "class") is a section of its own, after the game's classes
-            foreach (var group in entries.GroupBy(v => OwnClassOf(v) ?? OpenGarageData.TypeName(v.type)).OrderBy(g => g.Any(x => OwnClassOf(x) != null) ? 1 : 0))
-            {
-                if (cls < 0 || group.Any(x => OwnClassOf(x) != null)) OuTheme.Section(garageRows, group.Key);
-                foreach (var v in group)
-                {
-                    var item = v;
-                    string choice = BikeMods.ChoiceFor(item.id);
-                    string brand = ShownBrand(item);
-                    bool here = item.equipped && choice == item.modId;   // the card that matches the choice made for the bike
-                    var pills = new List<(string, string)>();
-                    if (here) pills.Add(("EQUIPPED", "good"));
-                    else if (item.owned) pills.Add(("OWNED", null));
-                    else pills.Add(item.locked ? ("LOCKED", "bad") : (item.price > 0 ? item.price.ToString("N0") : "FREE", "gold"));
-                    if (item.mod != null) pills.Add(("MOD", "mod"));
-                    if (item.isNew && !item.locked) pills.Add(("NEW", "warn"));
-                    if (item.dlc) pills.Add(("DLC", null));
-                    string sub = (brand ?? OpenGarageData.TypeName(item.type)) + (item.mod != null && !string.IsNullOrEmpty(item.mod.author) ? "  ·  BY " + item.mod.author : "");
-                    var card = GarageCard(GarageVehicleCardName(item), ShownModel(item).ToUpperInvariant(), sub.ToUpperInvariant(), false, item.mod == null ? GarageBrandLogo(item.product) : null, () => GarageVehicleAccept(item), pills.ToArray());
-                    card.EnableInClassList("ou-gcard-off", !item.owned);
-                    card.RegisterCallback<FocusInEvent>(_ => GarageVehicleShow(item, false));
-                }
-            }
-            return true;
-        }
+        // (the classes and the vehicle list with its filters: OpenShell.GarageFilters.cs)
 
         /// The garage class of a mod card's bike when it has its own (RxModBike.garageClass: "50CC", "650"), else null.
-        static string OwnClassOf(GarageItem v) => v.mod?.rx?.bikes.FirstOrDefault(b => b.vehicleModelId == v.id)?.garageClass;
+        static string OwnClassOf(GarageItem v) => BikeMods.BikeOf(v.mod, v.id)?.garageClass;
 
-        /// The base bike's item as a mod shows it: a card of its own (same ownership and price), titled as the mod names the bike.
+        /// The base bike's item as a mod shows it: a card of its own (same ownership and price), titled as the mod names the bike (with the
+        /// pack's name when another card has the same bike name: BikeMods.CardNameFor).
         static GarageItem ModCard(GarageItem v, BikeMod m)
         {
             var c = v.Clone(); c.modId = m.id; c.mod = m;
-            c.modName = BikeMods.NameFor(m, v.id, v.title);
+            c.modName = BikeMods.CardNameFor(m, v.id, v.title);
             if (c.modName != null) c.title = c.modName.Full;   // (the purchase dialog and the status line say what the bike is)
             return c;
         }
@@ -858,10 +890,13 @@ namespace Reflex.Port.OpenFrontEnd
             string label = v.title.ToUpperInvariant();
             if (v.owned)
             {
-                bool sameModel = !covered || BikeMods.ChoiceFor(v.id) == want;
+                string before = BikeMods.ChoiceFor(v.id);
+                bool sameModel = !covered || before == want;
                 if (v.equipped && sameModel) { GarageStatus("ALREADY EQUIPPED  ·  " + label); return; }
+                // the MODEL first, then the vehicle: it takes the tune of the five it rides as (a mod with physics of its own may have its own)
+                if (covered) BikeMods.SetChoice(v.id, want);
                 bool ok = v.equipped || OpenGarageData.SelectVehicle(v.playerVehicle);
-                if (ok && covered) BikeMods.SetChoice(v.id, want);
+                if (!ok && covered && !sameModel) BikeMods.SetChoice(v.id, before);
                 if (ok) WorldPicked();   // the menu world: the rider walks the new vehicle in (asked first: the level's rebuild joins it, no pop)
                 GarageChanged(ok, "EQUIPPED  ·  " + label, GarageVehicleCardName(v));
                 return;
@@ -871,7 +906,7 @@ namespace Reflex.Port.OpenFrontEnd
                 int pv = OpenGarageData.PlayerVehicleOfModel(bought.id);
                 if (pv >= 0)
                 {
-                    OpenGarageData.SelectVehicle(pv); if (covered) BikeMods.SetChoice(bought.id, want);
+                    if (covered) BikeMods.SetChoice(bought.id, want); OpenGarageData.SelectVehicle(pv);   // (the MODEL first: see above)
                     // the focus stays on the bike just bought (its card is the owned one's now)
                     if (GTop != null) GTop.focus = GarageVehicleCardName(new GarageItem { id = bought.id, owned = true, playerVehicle = pv, mod = bought.mod, modId = bought.modId });
                     WorldPicked();
@@ -915,36 +950,143 @@ namespace Reflex.Port.OpenFrontEnd
         {
             if (OpenGarageData.Pro) { GarageProNote(); GarageRiderPreview(); return; }
             int vehicle = OpenGarageData.Equipped, model = OpenGarageData.EquippedModel;
-            var tt = OpenGarageData.Tab("PlayerVehicleTuning"); int row = tt.Find("PlayerVehicleId", vehicle);
-            if (row < 0 || model < 0) { GarageNote("No tuning is available for this vehicle."); return; }
-            int[] values = OuTuneRow.Columns.Select(c => tt.Int(c, row, 0)).ToArray();
-            var modelRow = FeGarageData.Unique("VehicleModel", "VehicleModelId", model);
+            OpenGarageData.SyncTune(vehicle);   // (the selected tune is the one ridden: a vehicle it was not on yet takes it here)
+            if (model < 0 || !OpenGarageData.Tuning(vehicle, out int[] values, out var modelRow)) { GarageNote("No tuning is available for this vehicle."); return; }
+            void Stage()
+            {
+                GarageShow("tune:" + model + ":" + string.Join(",", OpenGarageData.EquippedPartIds(vehicle)), () => (OpenGarageData.BikeOfModel(model), null, false), OpenGarageStage.Shot.Vehicle, true);
+                GarageSubject(model, vehicle);
+            }
+            // the five tunes (OuTuneSlots.cs): two tabs (the shared five / this vehicle's own five; pressing one rides that set), five chips, one on;
+            // pressing one rides that tune. Under them the selected tune's name; above the sliders.
+            OuTheme.Section(garageRows, "TUNE");
+            // BIKE TABLE, on the right end of the orange title bar (VEHICLE TUNING): every machine's tuning range side by side
+            // (OpenShell.BikeTable.cs). The bar stays for every level: RebuildGarageLevel takes the button off again.
+            var tableSheet = Resources.Load<StyleSheet>(OuUi.ResourceRoot + "OuTune");
+            if (tableSheet && !garageTitleBar.styleSheets.Contains(tableSheet)) garageTitleBar.styleSheets.Add(tableSheet);
+            var bikeTable = OuUi.Button("COMPARISON TABLE", "ou-chip ou-btable-open", () => GarageEnter(GKind.BikeTable), garageTitleBar);
+            bikeTable.name = "garage-bike-table";
+            {   // alone on the bar: left / right / up stay on it (nothing beside or above to reach)
+                var it = (OuNavItem)bikeTable.userData; it.left = it.right = it.up = bikeTable;
+            }
+            var slots = new OuTuneSlots(garageRows, "garage-tune-");
+            var tunes = new List<OuTuneRow>();
+            slots.picked = i =>
+            {   // in place (no page rebuild: the pad walks the chips): the tune on the vehicle, the sliders and the name box drawn again
+                OpenGarageData.UseVehicle(vehicle);   // (this vehicle's five: its own or the shared ones)
+                if (i == TuningSlots.Active) { GarageStatus(TuningSlots.Name(i) + " IS THE TUNE YOU RIDE"); return; }
+                int before = TuningSlots.Active;
+                TuningSlots.Active = i;
+                if (!OpenGarageData.SyncTune(vehicle)) { TuningSlots.Active = before; GarageStatus((ReflexProfile.Error ?? "The tune could not be selected.").ToUpperInvariant()); OuSound.Play("Locked"); return; }
+                if (OpenGarageData.Tuning(vehicle, out int[] now, out _)) Array.Copy(now, values, values.Length);
+                foreach (var t in tunes) t.Draw();
+                slots.Draw();
+                ((OuNavItem)bikeTable.userData).down = slots.Top;
+                GarageSubject(model, vehicle);
+                GarageStatus(TuningSlots.Name(i) + "  ·  SELECTED");
+            };
+            string SetSays() => TuningSlots.Own ? "FIVE TUNES ONLY THE " + TuneLabel() + " RIDES" : "THE FIVE TUNES EVERY VEHICLE SHARES";
+            slots.ownPicked = on =>
+            {   // a tab pressed: the shared five or this vehicle's own (the selected number carries over), their selected tune on the vehicle
+                OpenGarageData.UseVehicle(vehicle);
+                if (on == TuningSlots.Own) { GarageStatus(SetSays() + "  ·  THE TUNES YOU RIDE"); return; }
+                bool made = TuningSlots.SetOwn(on, out var undo);
+                if (!OpenGarageData.SyncTune(vehicle))
+                {   // the profile refused the tune: back to the set it rode, both selected numbers as they were (it keeps its tuning)
+                    OpenGarageData.UseVehicle(vehicle); TuningSlots.Undo(undo); slots.Draw();
+                    ((OuNavItem)bikeTable.userData).down = slots.Top;
+                    GarageStatus((ReflexProfile.Error ?? "The tune could not be selected.").ToUpperInvariant()); OuSound.Play("Locked"); return;
+                }
+                if (OpenGarageData.Tuning(vehicle, out int[] now, out _)) Array.Copy(now, values, values.Length);
+                foreach (var t in tunes) t.Draw();
+                slots.Draw();
+                ((OuNavItem)bikeTable.userData).down = slots.Top;
+                GarageSubject(model, vehicle);
+                GarageStatus(!on ? "SHARED TUNES  ·  THE " + TuneLabel() + "'S OWN TUNES ARE KEPT"
+                    : made ? TuneLabel() + " HAS ITS OWN FIVE TUNES  ·  COPIED FROM THE SHARED TUNES"
+                    : TuneLabel() + "  ·  ITS OWN FIVE TUNES ARE BACK");
+            };
+            slots.renamed = () => GarageStatus("NAMED  ·  " + TuningSlots.Name(TuningSlots.Active));
+            slots.padType = () => OpenKeyboard("NAME THIS TUNE", GarageKeyboardNote(true, TuningSlots.MaxName), TuningSlots.Name(TuningSlots.Active), TuningSlots.MaxName, false, true, slots.nameRow, text => slots.SetName(text));
+            foreach (var c in slots.chips)
+            {
+                var chip = c; int index = slots.chips.IndexOf(c);
+                chip.RegisterCallback<FocusInEvent>(_ =>
+                {
+                    if (index == TuningSlots.Active) GarageRowFocused(chip);   // (a chip the mouse only passed over is not where the page comes back to: the keys landing on it would choose it)
+                    GarageStageText("");
+                    Stage();
+                });
+            }
+            slots.nameRow.RegisterCallback<FocusInEvent>(_ =>
+            {
+                GarageRowFocused(slots.nameRow);
+                GarageStageText("");
+                Stage();
+            });
+            foreach (var t in new[] { slots.sharedTab, slots.ownTab })
+            {
+                var tab = t;
+                tab.RegisterCallback<FocusInEvent>(_ =>
+                {   // (only looking: a tab switches when pressed)
+                    GarageRowFocused(tab);
+                    GarageStageText("");
+                    OpenGarageData.UseVehicle(vehicle);
+                    bool lit = (tab == slots.ownTab) == TuningSlots.Own;
+                    GarageStatus(lit ? SetSays() + "  ·  THE TUNES YOU RIDE"
+                        : tab != slots.ownTab ? "PRESS TO RIDE THE FIVE TUNES EVERY VEHICLE SHARES"
+                        : TuningSlots.HasOwn ? "PRESS TO RIDE THE " + TuneLabel() + "'S OWN FIVE TUNES"
+                        : "PRESS TO GIVE THE " + TuneLabel() + " ITS OWN FIVE TUNES  ·  COPIED FROM THE SHARED TUNES");
+                    Stage();
+                });
+            }
+            // down from BIKE TABLE: the lit tab (the tabs are only pressed), else the selected tune's chip (the pad landing on another chip would
+            // choose it); up from the tabs (from the chips when there are no tabs): the button
+            slots.Above = bikeTable;
+            ((OuNavItem)bikeTable.userData).down = slots.Top;
+            bikeTable.RegisterCallback<FocusInEvent>(_ =>
+            {
+                GarageRowFocused(bikeTable);
+                GarageStageText("");
+                GarageStatus("COMPARISON TABLE  ·  EVERY MACHINE'S TUNING RANGE SIDE BY SIDE");
+                Stage();
+            });
+            garageTuneSlots = slots;
+            if (GTop != null && GTop.kind == GKind.Tuning && GTop.focus == null) GTop.focus = "garage-tuning-0";   // the page opens on the first slider (the first chip would choose TUNE 1)
+
             OuTheme.Section(garageRows, "VEHICLE BALANCE");
-            Label description = null;
             void Save()
             {
-                bool ok = ReflexProfile.SetTuning(vehicle, new ReflexGarage.Tuning { engine1 = values[0], engine2 = values[1], suspension1 = values[2], suspension2 = values[3], tire1 = values[4], tire2 = values[5], braking = values[6], steering = values[7] }).Result;
+                bool ok = ReflexProfile.SetTuning(vehicle, OpenGarageData.TuningOf(values)).Result;
                 if (!ok) { GarageStatus((ReflexProfile.Error ?? "The tuning could not be saved.").ToUpperInvariant()); OuSound.Play("Locked"); return; }
+                OpenGarageData.UseVehicle(vehicle); TuningSlots.Keep(values, TuningSlots.Bases(modelRow));   // the selected tune is what the sliders say
                 GarageSubject(model, vehicle);
             }
             for (int i = 0; i < 5; i++)
             {
                 // OuTuneRow: the setting's two ends in the game's words, where it sits between them and a verdict (BALANCED, MORE TOP SPEED ...)
                 var tune = new OuTuneRow(garageRows, "garage-tuning-" + i, null, i, values, modelRow);
-                var r = tune.row;
-                tune.changed = () => { Save(); GarageStatus(tune.Name + ": " + tune.Verdict() + "  ·  SAVED"); };
+                var r = tune.row; tunes.Add(tune);
+                // ENGINE: the list's top stays in view with it (the TUNE head, the tabs, the chips): the page opens on it and
+                // the nav's usual margin under a focused row would scroll the head out (1080: ENGINE ends 4 px above the list's bottom edge)
+                if (i == 0) ((OuNavItem)r.userData).showListStart = true;
+                tune.changed = () => { Save(); GarageStatus(tune.Name + ": " + tune.Verdict() + "  ·  " + tune.Detail() + "  ·  SAVED TO " + TuningSlots.Name(TuningSlots.Active)); };
                 tune.refused = why => GarageStatus(why);
                 r.RegisterCallback<FocusInEvent>(_ =>
                 {
                     GarageRowFocused(r);
-                    if (description != null) description.text = tune.Description;
-                    GarageShow("tune:" + model + ":" + string.Join(",", OpenGarageData.EquippedPartIds(vehicle)), () => (OpenGarageData.BikeOfModel(model), null, false), OpenGarageStage.Shot.Vehicle, true);
-                    GarageSubject(model, vehicle);
+                    GarageStageText(tune.Description);
+                    Stage();
                 });
             }
-            description = OuUi.Text("", "mxa-note ou-garage-note", garageRows);
-            GarageNote("LEFT / RIGHT slides each setting toward the word on that side; the small mark on the slider is where both sides are equal. Engine, suspension and tires move the equipped part's bonus points from one side to the other (the total stays the same): a stock part has none, fit a performance part (exhaust, suspension, tires) to tune it. Braking and steering always tune.");
+
+            GarageNote("LEFT / RIGHT slides each setting toward the word on that side: every step is stronger, and the end is the strongest setting this vehicle has. The numbers beside the name are what the setting does to the vehicle; the small mark on the slider is where it leans to neither side. Engine, suspension and tires move the equipped part's bonus points from one side to the other (the total stays the same): a stock part has none, fit a performance part (exhaust, suspension, tires) to tune it. Braking and steering always tune.");
+            GarageNote("MAXED OUT (the best exhaust, suspension and tires this vehicle can have): ENGINE shows the top speed and the 0-60 mph time (a 125: 0-45) at its setting, flat out from a standstill on flat ground, as measured in the game. With other parts it shows the gearing.");
+            GarageNote("A tune keeps where each slider sits between its two ends, and the selected one is the tune you ride. ALL VEHICLES: the five tunes every vehicle shares. " + TuneLabel() + " ONLY: five tunes just this vehicle rides, copied from the shared ones the first time you press it; switching back keeps them, nothing is ever deleted.");
         }
+        /// The vehicle at hand's label for VEHICLE TUNING's words ("KTM 450"; none: THIS VEHICLE).
+        static string TuneLabel() => TuningSlots.Label.Length > 0 ? TuningSlots.Label : "THIS VEHICLE";
+        OuTuneSlots garageTuneSlots;   // the tuning page's five tunes (its name box: the Esc / Enter that ends typing must not also leave the page)
 
         internal static bool MoveGarageTuning(int base1, int base2, int one, int two, int direction, out int nextOne, out int nextTwo)
         {

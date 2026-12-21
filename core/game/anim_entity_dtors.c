@@ -347,7 +347,9 @@ RX_FUNCTION(0x0040ad60, rx_shadow_map_vf9)
 /* 006ba5f0 AnimEntitySplineAnimLoop::sdtor: the vtables +0 0x95f83c, +0x90 0x95f8bc, +0x140 0x95f8fc; the three loop floats (+0x350 ..
  * +0x358) set from the globals 0xa95d50 .. 0xa95d58; the rider character release (006248c0 with EDI = the entity); freed under the allocator
  * lock with bit 0. Frame: push edi. */
+void rx_spline_collision_remove(rx_addr e);   /* spline_collision.c (MOVING COLLISION, port addition): nothing for an entity without one */
 rx_addr rx_spline_loop_sdtor(rx_addr e, uint32_t flags) {
+    rx_spline_collision_remove(e);
     const rx_addr sp0 = rx_sp();
     rx_set_sp(sp0 - 4);
     SU32(e, 0, 0x0095f83c);

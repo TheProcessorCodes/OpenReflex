@@ -1,0 +1,5 @@
+# the files tests/unleashed_engine_sounds/build.sh compiles (beside Program.cs)
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnPak.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnleashedEngineSounds.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedEngineSets.cs
+Unity/Reflex/Assets/Scripts/Content/RxJson.cs

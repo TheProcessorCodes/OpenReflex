@@ -92,8 +92,11 @@
     color: rgba(246, 246, 244, 0.78);
 }
 
-/* pad glyphs: a round cap in the pad's own colour (Xbox A green, B red, X blue, Y yellow; PlayStation the same way) */
-.ou-frontend .mxa-key-pad {
+/* pad glyphs: a round cap in the pad's own colour (Xbox A green, B red, X blue, Y yellow; PlayStation the same way). Each selector also
+   names .mxa-key: the shell's skeletons (Hub.uxml, Browser.uxml, Garage.uxml, Setup.uxml) carry OuFrontEnd.uss, and CloneTree leaves it on
+   the page layer for the rest of the session; a sheet deeper in the tree wins a tie, so its plain .ou-frontend .mxa-key (grey, radius 4)
+   drew every pad cap of a page in that layer as a keyboard key after the hub was shown once. One class more wins over it wherever it is. */
+.ou-frontend .mxa-key.mxa-key-pad {
     min-width: 34px;
     height: 34px;
     padding: 0;
@@ -102,12 +105,39 @@
     -unity-text-align: middle-center;
     color: rgb(12, 13, 17);
 }
-.ou-frontend .mxa-key-a { background-color: rgb(110, 214, 92); border-color: rgb(160, 240, 140); }
-.ou-frontend .mxa-key-b { background-color: rgb(240, 84, 76); border-color: rgb(255, 150, 140); }
-.ou-frontend .mxa-key-x { background-color: rgb(86, 156, 245); border-color: rgb(150, 200, 255); }
-.ou-frontend .mxa-key-y { background-color: rgb(250, 208, 70); border-color: rgb(255, 230, 140); }
-.ou-frontend .mxa-key-shoulder { border-radius: 8px; width: auto; padding: 0 10px; background-color: rgba(255, 255, 255, 0.82); border-color: rgb(255, 255, 255); }
-.ou-frontend .mxa-key-menu { border-radius: 8px; width: auto; padding: 0 10px; background-color: rgba(255, 255, 255, 0.82); border-color: rgb(255, 255, 255); }
+.ou-frontend .mxa-key.mxa-key-a { background-color: rgb(110, 214, 92); border-color: rgb(160, 240, 140); }
+.ou-frontend .mxa-key.mxa-key-b { background-color: rgb(240, 84, 76); border-color: rgb(255, 150, 140); }
+.ou-frontend .mxa-key.mxa-key-x { background-color: rgb(86, 156, 245); border-color: rgb(150, 200, 255); }
+.ou-frontend .mxa-key.mxa-key-y { background-color: rgb(250, 208, 70); border-color: rgb(255, 230, 140); }
+.ou-frontend .mxa-key.mxa-key-shoulder { border-radius: 8px; width: auto; padding: 0 10px; background-color: rgba(255, 255, 255, 0.82); border-color: rgb(255, 255, 255); }
+.ou-frontend .mxa-key.mxa-key-menu { border-radius: 8px; width: auto; padding: 0 10px; background-color: rgba(255, 255, 255, 0.82); border-color: rgb(255, 255, 255); }
+
+/* the PlayStation pad (OuGlyphs.CapClass): its face buttons are drawn as their symbols (Textures/Ps*.png, tools/gen_ps_glyphs.py: a dark
+   round button with the blue cross, red circle, pink square, green triangle); the cap keeps its name ("Cross", what Retarget and a click
+   read) but draws it 1px and clear, so the cap is as wide as it is high (min-width). Its other buttons (L1 / R1, L2 / R2, Options, Create,
+   and on this pad the D-pad / sticks) are dark caps with light names, the pad's own look. Four classes: more than the Xbox colours'. */
+.ou-frontend .mxa-key.mxa-key-pad.mxa-key-ps {
+    background-color: rgb(26, 28, 34);
+    border-width: 2px;
+    border-color: rgb(92, 96, 108);
+    color: rgb(236, 238, 244);
+}
+.ou-frontend .mxa-key.mxa-key-pad.mxa-key-ps-face {
+    width: auto;
+    padding: 0;
+    border-width: 0;
+    background-color: rgba(0, 0, 0, 0);
+    -unity-background-scale-mode: scale-to-fit;
+    font-size: 1px;
+    color: rgba(0, 0, 0, 0);
+    text-shadow: 0 0 0 rgba(0, 0, 0, 0);
+}
+.ou-frontend .mxa-key.mxa-key-pad.mxa-key-ps-cross { background-image: url("Textures/PsCross.png"); }
+.ou-frontend .mxa-key.mxa-key-pad.mxa-key-ps-circle { background-image: url("Textures/PsCircle.png"); }
+.ou-frontend .mxa-key.mxa-key-pad.mxa-key-ps-square { background-image: url("Textures/PsSquare.png"); }
+.ou-frontend .mxa-key.mxa-key-pad.mxa-key-ps-triangle { background-image: url("Textures/PsTriangle.png"); }
+.ou-frontend .mxa-hint-click:hover > .mxa-key.mxa-key-pad.mxa-key-ps-face { -unity-background-image-tint-color: rgb(255, 255, 255); background-color: rgba(255, 255, 255, 0.18); }
+.ou-frontend .mxa-key.mxa-key-pad.mxa-key-ps-face.ou-search-key { min-width: 26px; height: 26px; }   /* the search boxes' small cap */
 
 .ou-frontend .ou-statusbar {
     bottom: 34px;
@@ -586,6 +616,8 @@
 }
 
 .ou-board-name { flex-grow: 1; flex-shrink: 1; min-width: 120px; }
+/* a rider's nation flag left of its name (OuFlags: the online lobby, every results board); moved down onto the middle of the capitals, as the leaderboards' */
+.ou-board-flag { width: 32px; height: 24px; flex-shrink: 0; margin-right: 10px; translate: 0 2px; border-width: 1px; border-color: rgba(0, 0, 0, 0.45); }
 .ou-board-status { width: 190px; flex-shrink: 0; font-size: 21px; letter-spacing: 2px; color: rgba(246, 246, 244, 0.78); }
 .ou-board-time, .ou-board-best { width: 168px; flex-shrink: 0; -unity-text-align: middle-right; }
 .ou-board-time { color: var(--ou-green); }

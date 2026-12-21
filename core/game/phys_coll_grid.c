@@ -13,6 +13,10 @@
  * means it misses the grid entirely, "partial" that it reaches beyond it (such boxes also live in the overflow list). */
 #include "phys_coll_grid.h"
 #include "phys_math.h"
+#include "build_alloc.h"
+#include "map_scale.h"
+#include "race_stuck_watch.h"   /* fix-lakewood: rx_rsw_on (the event course marker) */
+#include <stdio.h>
 
 #define GRID_RESULTS        0x000
 #define GRID_RESULT_COUNT   0x400
@@ -29,6 +33,76 @@
 #define GRID_OVERFLOW_COUNT 0x478
 #define GRID_OVERFLOW_IDS   0x47c
 #define GRID_MAX_RESULTS    0x100
+#define GRID_CAPACITY       0x40c
+#define GRID_CELL_COUNT     0x410
+
+/* ---- KEYED CAP (PORT ADDITION, w-keyedcap; phys_coll_grid.h) ---------------------------------------------------------------------- */
+static rx_addr  g_grow_grid;              /* the one growable grid (0: none); a host static, back to 0 at session destroy */
+static rx_addr  g_cells_grid;             /* STATIC CELLS (issue #64): the static grid whose full cells may grow (0: none); likewise */
+static uint32_t g_dropped, g_cell_grows, g_box_grows;
+
+void phys_grid_set_growable(rx_addr grid) { g_grow_grid = grid; }
+void phys_grid_set_cells_growable(rx_addr grid) { g_cells_grid = grid; }
+void phys_grid_forget(rx_addr grid) {
+    if (grid && grid == g_grow_grid) g_grow_grid = 0;
+    if (grid && grid == g_cells_grid) g_cells_grid = 0;
+}
+int  phys_grid_is_growable(rx_addr grid) { return grid != 0 && grid == g_grow_grid; }
+uint32_t phys_grid_dropped(void) { return g_dropped; }
+uint32_t phys_grid_cell_grows(void) { return g_cell_grows; }
+uint32_t phys_grid_box_grows(void) { return g_box_grows; }
+
+/* the box arrays reallocated to n ids: the old boxes copied, the new slots the empty box (the runtime zero vector, as the slot clear
+ * 008825f0 leaves a slot); the old blocks freed (they came from _aligned_malloc(capacity * 16, 16): rx_bp_grid_construct) */
+static void grid_grow_boxes(rx_addr grid, uint32_t n) {
+    const uint32_t cap = U32(grid, GRID_CAPACITY);
+    for (uint32_t a = GRID_BOX_MIN; a <= GRID_BOX_MAX; a += 4) {
+        const rx_addr old = U32(grid, a), nb = rx_crt_aligned_malloc(n * 16u, 16);
+        for (uint32_t k = 0; k < cap * 16u; k += 4) SU32(nb, k, U32(old, k));
+        for (uint32_t k = cap * 16u; k < n * 16u; k += 4) SU32(nb, k, U32(0x00d61670, k & 15u));
+        if (old) rx_crt_aligned_free(old);
+        SU32(grid, a, nb);
+    }
+    SU32(grid, GRID_CAPACITY, n);
+    g_box_grows++;
+    fprintf(stderr, "rxcore: KEYED CAP: grid %08x box arrays grown %u -> %u ids\n", grid, cap, n);
+}
+
+int phys_grid_box_slot(rx_addr grid, uint32_t id) {
+    const uint32_t cap = U32(grid, GRID_CAPACITY);
+    if (id < cap) return 1;
+    if (phys_grid_is_growable(grid) && id < RX_GRID_BOX_MAX) {
+        uint32_t n = cap * 2u;
+        if (n < id + 1u) n = id + 1u;
+        if (n > RX_GRID_BOX_MAX) n = RX_GRID_BOX_MAX;
+        grid_grow_boxes(grid, n);
+        return 1;
+    }
+    if (g_dropped++ < 8)
+        fprintf(stderr, "rxcore: KEYED CAP: grid %08x is full (%u ids): object %u left out of the broadphase (collides with nothing)%s\n",
+                grid, cap, id, g_dropped == 8 ? "; further ones are counted, not printed" : "");
+    return 0;
+}
+
+/* the cell lists re-laid out with twice the ids per cell (at most RX_GRID_CELL_MAX; the static grid RX_GRID_STATIC_CELL_MAX): each cell's
+ * ids copied, the new slots -1 (as 00882cf0 clears them); the old block (ReflexAlignedAlloc: rx_bp_grid_construct) freed. 0 when already
+ * at the maximum. */
+static int grid_grow_cells(rx_addr grid) {
+    const uint32_t per = U32(grid, GRID_CELL_CAPACITY), cells = U32(grid, GRID_CELL_COUNT);
+    const uint32_t most = grid == g_cells_grid ? RX_GRID_STATIC_CELL_MAX : RX_GRID_CELL_MAX;
+    if (per >= most) return 0;
+    uint32_t np = per * 2u;
+    if (np > most) np = most;
+    const rx_addr old = U32(grid, GRID_CELL_LISTS), nl = rx_reflex_aligned_alloc(rx_mul_sat(cells * np, 4));
+    for (uint32_t c = 0; c < cells; c++)
+        for (uint32_t k = 0; k < np; k++) SU32(nl, 4u * (c * np + k), k < per ? U32(old, 4u * (c * per + k)) : 0xffffffffu);
+    if (old) rx_reflex_aligned_free(old);
+    SU32(grid, GRID_CELL_LISTS, nl);
+    SU32(grid, GRID_CELL_CAPACITY, np);
+    g_cell_grows++;
+    fprintf(stderr, "rxcore: %s: grid %08x ids per cell grown %u -> %u\n", grid == g_cells_grid ? "STATIC CELLS" : "KEYED CAP", grid, per, np);
+    return 1;
+}
 
 /* ---- integer lanes: an rx_v4 holds the signed 32-bit lanes bit for bit */
 static inline int32_t lane_i(rx_v4 a, int i) { return (int32_t)v4_lb(a, i); }
@@ -229,6 +303,7 @@ static void overflow_insert(rx_addr grid, uint32_t id) {
 /* 008826d0 BroadphaseGrid_Insert (ESI grid, stack id; RET 4): puts the id into every cell its box covers (unless already listed;
  * a cell holds at most +0x414 ids, a full cell's last slot is overwritten) and into the overflow list when the box reaches outside. */
 void phys_grid_insert(rx_addr grid, uint32_t id) {
+    if (!phys_grid_box_slot(grid, id)) return;   /* KEYED CAP: an id without a box slot stays out (no-op under the capacity) */
     const grid_cells c = grid_box_cells(grid, v4_ld(U32(grid, GRID_BOX_MIN) + id * 16), v4_ld(U32(grid, GRID_BOX_MAX) + id * 16));
     if (c.outside || c.partial) {
         overflow_insert(grid, id);
@@ -246,6 +321,21 @@ void phys_grid_insert(rx_addr grid, uint32_t id) {
                 for (uint32_t k = 0; count > 0; k++, count--)
                     if (U32(U32(grid, GRID_CELL_LISTS) + base * 4, 4 * k) == id) listed = 1;
                 if (listed) continue;
+            }
+            /* KEYED CAP: a full cell of the growable grid on a MESH GROUND track grows instead of losing its last id; also (courses-c,
+             * 2026-11-21) once its box arrays have grown past the original 2,000 ids: a custom heightfield track with that many props
+             * (lakewood-opx1, the whole Lakewood world at 2 ft: 2,123 props on 384 x 369 ft cells, 329 lost). A level under 2,000
+             * keyed props never reaches this branch (its capacity stays 2,000): unchanged.
+             * fix-lakewood (2026-11-21): also on an Untamed event course (its "-racewatch" marker, race_stuck_watch.c: read by the same
+             * track load as MESH GROUND, so known at the same moment): lakewood-opx1 with layout A's markers dropped has 1,934 props, so its
+             * box arrays no longer grow, and on its 384 x 369 ft cells 14 cells were full, 286 props lost to the broadphase. Every other
+             * track (stock: not growable; the other custom tracks: no marker) is unchanged.
+             * STATIC CELLS (issue #64): on a MESH GROUND track the static grid's cells grow too. */
+            if (I32(count_at, 0) >= capacity &&
+                ((phys_grid_is_growable(grid) && (rx_ms_mesh_ground() || U32(grid, GRID_CAPACITY) > 2000u || rx_rsw_on())) ||
+                 (grid == g_cells_grid && rx_ms_mesh_ground())) &&
+                grid_grow_cells(grid)) {
+                x--; break;   /* the lists moved and the cell capacity changed: redo this column with the new layout */
             }
             const int32_t n = I32(count_at, 0) + 1;
             SU32(count_at, 0, n < capacity ? n : capacity);
@@ -316,6 +406,7 @@ static void hf_store_aligned(rx_addr e, uint32_t ret, uint32_t ebp, rx_v4 x, rx_
  * Vec4StoreAligned into +0x40 / +0x60, without effect), the loop locals +0x08 (the match), +0x0c / +0x10 (x / z), +0x18 / +0x1c
  * (the cell's count). E = the return slot; ebp / ebx / edi = the caller's. */
 void phys_grid_remove_fr(rx_addr grid, uint32_t id, rx_addr E, uint32_t ebp, uint32_t ebx, uint32_t edi) {
+    if (id >= U32(grid, GRID_CAPACITY)) return;   /* KEYED CAP: an id without a box slot is in no cell (never true under the capacity) */
     const rx_addr fp = E - 4, A = fp & ~15u, S = A - 0x90;
     SU32(E, 4, id); SU32(E, -4, ebp); SU32(A, -0x8c, ebx); SU32(A, -0x90, edi);
     const uint32_t last_x = U32(grid, GRID_CELLS_X) - 1, last_z = U32(grid, GRID_CELLS_Z) - 1;
@@ -405,6 +496,7 @@ RX_FUNCTION(0x00882980, phys_grid_remove)
  * removes it, stores the new min / max, inserts it again. */
 void phys_grid_update(uint32_t id, rx_addr object, rx_addr lo, rx_addr hi) {
     const rx_addr grid = U32(object, 0x30);
+    if (id >= U32(grid, GRID_CAPACITY) && !phys_grid_box_slot(grid, id)) return;   /* KEYED CAP: no box slot, stays out */
     phys_grid_remove(grid, id);
     v4_st(U32(grid, GRID_BOX_MIN) + id * 16, v4_ld(lo));
     v4_st(U32(grid, GRID_BOX_MAX) + id * 16, v4_ld(hi));

@@ -83,6 +83,7 @@ static void tutorial_run(void* p) {
             rx_set_sp(sp);
         }
         g_tutorial.active = 2;
+        g_rx_ps_tutorial = 0;
         c->rc = 0;
         return;
     default: break;
@@ -133,6 +134,7 @@ static void tutorial_run(void* p) {
     rx_game_setup_activity_area(g);                                 /* the Tutorial Load Page (MXUIPlayersLoadingPage::vf11) */
     g_tutorial.s = s;
     g_tutorial.active = 1;
+    g_rx_ps_tutorial = 1;   /* PHYSICS STUDIO CRASHES (game/phys_studio.h): the lessons keep the original's wrecks and reflex save */
     g_tutorial.start_frame = s->frames;
     s->spec_loaded = 1;
     s->state = RX_SESSION_LOADING;

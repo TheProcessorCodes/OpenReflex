@@ -7,6 +7,7 @@
 #include "gateless_race_start.h"
 #include "loop_platform.h"
 #include "race.h"
+#include "practice.h"   /* WAYPOINT PRACTICE: no countdown (vf26) */
 
 static uint32_t waypoint_x87_copy(uint32_t value) {
     return ((value & 0x7f800000u) == 0x7f800000u && (value & 0x7fffffu)) ? value | 0x400000u : value;
@@ -81,6 +82,12 @@ void rx_waypoint_activity_vf1(rx_addr a, rx_addr row) {
         ACT_CALLR(cell, 1, rx_tbl_cell_word(U32(row, 8), col, U32(row, 0)));
         laps = U32(cell, 0); ACT_END(t);
     }
+    /* PORT ADDITION (w-wp-onelap): a waypoint race is point to point, never a loop: whatever lap count the event's row carries (a front end's
+     * EventDuration, an online host's laps), the activity runs 1 lap; the gate list, the route length and the finish
+     * (waypoint_driver_advance.c: gate count - 1 per lap) all follow +ff090. The original's own waypoint rows are 1 already, so the stock
+     * races are unchanged. 0 and below stay as read, and so does 99 and up: the "never finishes" count (the registry override above, an
+     * online spectator's core: nobody finishes in it, so the race never ends under the watch). */
+    if ((int32_t)laps > 1 && (int32_t)laps < 99) laps = 1;
     SU32(a, 0xff090, laps);
     ACT_CALL(1, rx_activity_vf1(a, row));
     ACT_END(f);
@@ -371,6 +378,10 @@ RX_FUNCTION(0x00578ec0, rx_waypoint_activity_vf23)
 
 /* 0057be40: the class override delegates to Activity's countdown. */
 void rx_waypoint_activity_vf26(rx_addr a, float dt) {
+    /* PORT ADDITION (WAYPOINT PRACTICE, practice.h): no countdown, as a lap practice's (race_activity.c rx_race_countdown): the activity's own
+     * Countdown with nothing left to wait for or count (no intro end +0x2a8, the count +0x2a0 and clock +0x29c 0), so this frame posts
+     * "Countdown Step" 0 (its cue silent: activity_cues.c) and enters InProgress. Practice off: never reached, the original bit for bit. */
+    if (rx_practice_waypoint(a)) { SF32(a, 0x2a8, 0.0f); SU32(a, 0x2a0, 0); SF32(a, 0x29c, 0.0f); }
     ACT_CALL(1, rx_activity_countdown(a, rx_bf(waypoint_x87_copy(rx_fb(dt)))));
 }
 RX_FUNCTION(0x0057be40, rx_waypoint_activity_vf26)

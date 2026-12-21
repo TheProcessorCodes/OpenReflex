@@ -37,6 +37,8 @@ int rx_session_vehicle_physics(struct rx_session* s, int32_t vehicle_model, int3
     return n;
 }
 
+int rx_vehicle_physics_class_end(void) { return RX_VP_CLASS_END; }
+
 int rx_session_vehicle_physics_nodes(struct rx_session* s, int32_t vehicle_model, const char* text) {
     if (!session_ok(s) || s->state == RX_SESSION_ERROR) return -1;
     const int n = rx_vp_set_nodes(vehicle_model, text);

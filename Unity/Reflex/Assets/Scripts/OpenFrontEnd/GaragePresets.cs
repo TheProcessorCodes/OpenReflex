@@ -2,8 +2,10 @@
 // draws them). Kept in the client save ("Garage.Presets", JSON: never in the game's profile, so the core never sees them):
 //   rider preset   the piece worn of every gear type (helmet, goggles, jersey ... skin tone): a stock RiderGearId, or a gear pack piece's token
 //                  ("g:<pack hash>:<row>", KitPacks: its renumbered id changes from run to run, the token does not)
+//   (ACCURATE TUNING: a preset's tuning is the original's points, as the profile's; the one-time notice may move them once: KeepTuningPlaces)
 //   bike preset    the vehicle model, the part of every customizable part type (a stock VehiclePartId or a kit pack piece's token "k:..."),
-//                  the eight tuning values (PlayerVehicleTuning) and the bike mod chosen for the model ("" the original bike)
+//                  the eight tuning values (PlayerVehicleTuning), the bike mod chosen for the model ("" the original bike) and the CUSTOM rim
+//                  colour ("RRGGBB", "" the wheel set's own: Content/RimColors.cs; a preset saved before it had none: the wheel set's own)
 // Loading puts on what the player owns of it now and says what it left as it was (a piece not owned / not installed, a bike not owned; the
 // tuning when the parts now give other points). Loading goes through the garage's own equip calls (EquipGear / EquipPart / SetTuning /
 // SelectVehicle), so the profile, the kit-pack choices and the race see exactly what the garage's lists would have set.
@@ -12,6 +14,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Reflex.Port.Content;
 using Reflex.Port.FrontEnd;
+using Reflex.Port.RxCore;
 using UnityEngine;
 
 namespace Reflex.Port.OpenFrontEnd
@@ -27,6 +30,7 @@ namespace Reflex.Port.OpenFrontEnd
         {
             public string name = ""; public long saved; public int model = -1; public string mod = "";
             public List<Pick> parts = new List<Pick>(); public int[] tuning = new int[0];
+            public string rim = "";
         }
         [Serializable] sealed class Store { public int version = 1; public List<RiderPreset> rider = new List<RiderPreset>(); public List<BikePreset> bike = new List<BikePreset>(); }
 
@@ -76,6 +80,8 @@ namespace Reflex.Port.OpenFrontEnd
         public static List<Pick> CurrentGear() => OpenGarageData.GearTypes().Select(t => PickOf(t.id, OpenGarageData.EquippedGear(t.id))).Where(p => p.id >= 0 || p.token.Length > 0).ToList();
         public static List<Pick> CurrentParts(int playerVehicle) =>
             OpenGarageData.PartTypes(playerVehicle).Select(t => PickOf(t.id, OpenGarageData.EquippedPart(playerVehicle, t.id))).Where(p => p.id >= 0 || p.token.Length > 0).ToList();
+        /// The model's CUSTOM rim colour ("RRGGBB"), "" none.
+        public static string CurrentRim(int model) => RimColors.Hex(RimColors.Get(model));
         public static int[] CurrentTuning(int playerVehicle)
         {
             var tt = OpenGarageData.Tab("PlayerVehicleTuning"); int row = tt.Find("PlayerVehicleId", playerVehicle);
@@ -89,7 +95,8 @@ namespace Reflex.Port.OpenFrontEnd
         {
             if (OpenGarageData.Pro || OpenGarageData.EquippedModel != p.model) return false;
             int pv = OpenGarageData.Equipped;
-            return Same(p.parts, CurrentParts(pv)) && CurrentTuning(pv).SequenceEqual(p.tuning ?? new int[0]) && (BikeMods.ChoiceFor(p.model) ?? "") == (p.mod ?? "");
+            return Same(p.parts, CurrentParts(pv)) && CurrentTuning(pv).SequenceEqual(p.tuning ?? new int[0]) && (BikeMods.ChoiceFor(p.model) ?? "") == (p.mod ?? "")
+                && CurrentRim(p.model) == (p.rim ?? "");
         }
 
         // ------------------------------------------------------------------------------------------------ save, rename, delete
@@ -107,7 +114,7 @@ namespace Reflex.Port.OpenFrontEnd
             if (OpenGarageData.Pro || model < 0) return -1;
             var p = over >= 0 && over < Data.bike.Count ? Data.bike[over] : new BikePreset();
             p.name = CleanName(name).Length > 0 ? CleanName(name) : p.name; p.saved = Now;
-            p.model = model; p.mod = BikeMods.ChoiceFor(model) ?? ""; p.parts = CurrentParts(pv); p.tuning = CurrentTuning(pv);
+            p.model = model; p.mod = BikeMods.ChoiceFor(model) ?? ""; p.parts = CurrentParts(pv); p.tuning = CurrentTuning(pv); p.rim = CurrentRim(model);
             if (over < 0 || over >= Data.bike.Count) { if (Data.bike.Count >= MaxPresets) return -1; Data.bike.Add(p); over = Data.bike.Count - 1; }
             Save(); return over;
         }
@@ -155,9 +162,18 @@ namespace Reflex.Port.OpenFrontEnd
             var r = new Result();
             int pv = OpenGarageData.PlayerVehicleOfModel(p.model);
             if (pv < 0) { r.bikeMissing = true; r.message = "YOU DON'T OWN THE " + BikeName(p.model) + ": BUY IT IN MY RIDES TO LOAD THIS PRESET"; return r; }
+            // the MODEL (a bike mod) before the vehicle: it takes the tune of the five it rides as (TuningSlots.cs: a mod with physics of its own may
+            // have its own five)
+            string mod = p.mod ?? "", modBefore = BikeMods.ChoiceFor(p.model) ?? "";
+            if (modBefore != mod && (mod.Length == 0 || OpenGarageData.ModsOfModel(p.model).Any(m => m.id == mod))) { BikeMods.SetChoice(p.model, mod); r.changed++; }
+            else if (mod.Length > 0 && !OpenGarageData.ModsOfModel(p.model).Any(m => m.id == mod)) r.missing++;
             if (OpenGarageData.Pro || OpenGarageData.Equipped != pv)
             {
-                if (!OpenGarageData.SelectVehicle(pv)) { r.message = (ReflexProfile.Error ?? "THE BIKE COULD NOT BE SELECTED").ToUpperInvariant(); return r; }
+                if (!OpenGarageData.SelectVehicle(pv))
+                {
+                    if ((BikeMods.ChoiceFor(p.model) ?? "") != modBefore) BikeMods.SetChoice(p.model, modBefore);   // (nothing loaded: the model as it was)
+                    r.message = (ReflexProfile.Error ?? "THE BIKE COULD NOT BE SELECTED").ToUpperInvariant(); return r;
+                }
                 ReflexProfile.Open(); r.changed++;
             }
             var types = OpenGarageData.PartTypes(pv);
@@ -172,15 +188,19 @@ namespace Reflex.Port.OpenFrontEnd
                 if (!item.Available) { r.notOwned++; continue; }
                 if (OpenGarageData.EquipPart(pv, item, ty.tuning)) { r.changed++; ReflexProfile.Open(); } else r.notOwned++;
             }
-            string mod = p.mod ?? "";
-            if ((BikeMods.ChoiceFor(p.model) ?? "") != mod && (mod.Length == 0 || OpenGarageData.ModsOfModel(p.model).Any(m => m.id == mod))) { BikeMods.SetChoice(p.model, mod); r.changed++; }
-            else if (mod.Length > 0 && !OpenGarageData.ModsOfModel(p.model).Any(m => m.id == mod)) r.missing++;
+            // the CUSTOM rim colour after the parts (equipping a wheel set goes back to its own colour)
+            if (CurrentRim(p.model) != (p.rim ?? ""))
+            {
+                if (RimColors.TryParse(p.rim, out var rgb)) { RimColors.Set(p.model, rgb); RimColors.Flush(); } else RimColors.Clear(p.model);
+                r.changed++;
+            }
             if (p.tuning != null && p.tuning.Length == 8 && !CurrentTuning(pv).SequenceEqual(p.tuning))
             {
                 var t = p.tuning;
                 bool tuned = ReflexProfile.SetTuning(pv, new ReflexGarage.Tuning { engine1 = t[0], engine2 = t[1], suspension1 = t[2], suspension2 = t[3], tire1 = t[4], tire2 = t[5], braking = t[6], steering = t[7] }).Result;
                 if (tuned) { r.changed++; ReflexProfile.Open(); } else r.tuningKept = true;
             }
+            OpenGarageData.KeepTune(pv);   // (the tuning the preset left is the selected tune's now: TuningSlots.cs)
             r.ok = true;
             r.message = "LOADED  ·  " + p.name + Left(r) + (r.tuningKept ? "  ·  TUNING KEPT (THE PARTS GIVE OTHER POINTS NOW)" : "");
             return r;
@@ -222,6 +242,20 @@ namespace Reflex.Port.OpenFrontEnd
             int TypeOf(int id) => KitPacks.Item(id) is KitItem k ? k.type : FeTables.I(FeGarageData.Unique("VehiclePart", "VehiclePartId", id), "VehiclePartTypeId");
             foreach (var g in b.parts) { int id = Resolve(g); if (id < 0) continue; int k = ids.FindIndex(x => TypeOf(x) == g.type); if (k >= 0) ids[k] = id; else ids.Add(id); }
             return ids;
+        }
+
+        // ------------------------------------------------------------------------------------------------ ACCURATE TUNING (OpenShell.TuningNotice.cs)
+
+        static int[] MovedTuning(BikePreset b) => b.tuning != null && b.tuning.Length == 8 ? TuneScale.KeepPlaces(b.tuning, OpenShell.TuningDefaults(b.model)) : null;
+        /// The bike presets whose points KEEP MY SLIDER POSITIONS would move.
+        public static int TuningMoves() => Data.bike.Count(b => MovedTuning(b) != null);
+        /// KEEP MY SLIDER POSITIONS: every bike preset's points moved to the split of the same place on the accurate slider. Returns how many changed.
+        public static int KeepTuningPlaces()
+        {
+            int moved = 0;
+            foreach (var b in Data.bike) if (MovedTuning(b) is int[] next) { b.tuning = next; moved++; }
+            if (moved > 0) Save();
+            return moved;
         }
 
         /// Tests: forget the loaded store (the next read takes the client save again).

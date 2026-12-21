@@ -334,6 +334,17 @@ static void champ_advance(rx_champ_weekend* w) {
     champ_overall(w);
 }
 
+/* PRACTICE (PORT ADDITION): a practice's places are its best laps (a timed lap first, the faster first), not its race order */
+static float champ_best_lap(rx_addr d) {
+    const float best = F32(d, waypoint_driver_layout(d) ? 0x10b0 : 0x10c4);
+    return best > 0.0f && best < 1.0e30f ? best : 0.0f;
+}
+static int champ_practice_before(rx_addr x, rx_addr y) {
+    const float bx = champ_best_lap(x), by = champ_best_lap(y);
+    if ((bx > 0.0f) != (by > 0.0f)) return bx > 0.0f;
+    return bx > 0.0f && bx < by;
+}
+
 /* TIMED RACES: driver x before driver y in a timed stage's places (see champ_record_run) */
 static int champ_timed_before(rx_addr a, rx_addr x, rx_addr y) {
     const int32_t lx = rx_restored_champ_timed_finish_laps(a, x), ly = rx_restored_champ_timed_finish_laps(a, y);
@@ -368,7 +379,16 @@ static void champ_record_run(void* p) {
             while (j > 0 && champ_timed_before(a, k, order[j - 1])) { order[j] = order[j - 1]; j--; }
             order[j] = k;
         }
-    if (c->retire)   /* the local rider left the stage before its end (a quit / retire): last, the others in their order */
+    const int practice = rx_practice_champ_stage(a);
+    if (practice)   /* PRACTICE: by best lap (stable: riders without a timed lap keep the order above) */
+        for (uint32_t i = 1; i < count; i++) {
+            const rx_addr k = order[i];
+            uint32_t j = i;
+            while (j > 0 && champ_practice_before(k, order[j - 1])) { order[j] = order[j - 1]; j--; }
+            order[j] = k;
+        }
+    /* (END PRACTICE: leaving a practice early keeps the rider's best lap and its place by it) */
+    if (c->retire && !practice)   /* the local rider left the stage before its end (a quit / retire): last, the others in their order */
         for (uint32_t i = 0; i + 1 < count; i++)
             if (U32(order[i], 0x74) == local) { const rx_addr me = order[i]; for (uint32_t j = i; j + 1 < count; j++) order[j] = order[j + 1]; order[count - 1] = me; break; }
     for (uint32_t i = 0; i < count; i++) {
@@ -433,7 +453,7 @@ int rx_session_champ_clock(struct rx_session* s, rx_champ_clock* out) {
     struct rx_restored_champ_clock c;
     if (rx_restored_champ_timed_state(p ? U32(p, 0x94) : 0, &c)) {
         v.timed = 1; v.seconds = c.seconds; v.elapsed = c.elapsed; v.expired = c.expired; v.flag = c.flag;
-        v.extra_laps = c.extra; v.num_laps = c.num_laps; v.expired_at = c.expired_at; v.flag_at = c.flag_at;
+        v.extra_laps = c.extra; v.num_laps = c.num_laps; v.expired_at = c.expired_at; v.flag_at = c.flag_at; v.hold_until = c.hold_until;
     }
     *out = v;
     return 0;

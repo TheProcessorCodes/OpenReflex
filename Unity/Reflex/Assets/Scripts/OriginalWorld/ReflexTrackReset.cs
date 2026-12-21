@@ -89,6 +89,7 @@ namespace Reflex.Port.OriginalWorld
                     Count++;
                     bool practice = rt && rt.WorldGeneration == pendingWorld && rt.IsPractice;
                     if (practice) Reflex.Port.Practice.RxPractice.TrackResetUsed();
+                    else if (rt && rt.WorldGeneration == pendingWorld) Reflex.Port.Practice.RxPractice.RunTrackReset();   // (w-lb-waypoint: a waypoint run with it isn't counted)
                     Debug.Log("[TrackReset] the track is reset (the ruts and the tyre tracks)" + (practice ? "; the lap being ridden is not counted" : ""));
                     Notice("TRACK RESET", practice ? "THIS LAP IS NOT COUNTED (TRACK RESET)" : "THE RUTS AND TYRE TRACKS ARE GONE");
                 }

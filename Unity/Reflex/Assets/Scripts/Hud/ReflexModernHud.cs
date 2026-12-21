@@ -24,6 +24,12 @@ namespace Reflex.Port.Hud
         OriginalWorldRuntime rt; OriginalLiveUi live;
         public readonly ReflexHudModel Model = new ReflexHudModel();
         ReflexHudView view;
+        // SPLIT SCREEN (w-split): the second rider's HUD, the same model + view in the bottom half (HudSafeRoot's half 1), filled from the
+        // runtime's SplitHud; shown only while the screen is cut in two (RxSplitScreen.TwoViews)
+        readonly ReflexHudModel model2 = new ReflexHudModel(); ReflexHudView view2; float optionsAt2 = -1f; string fillError2;
+        /// The second rider's model and view (tests; the view is null until first shown).
+        public ReflexHudModel Model2 => model2;
+        public ReflexHudView View2 => view2;
         OriginalFreeRideHud originalFreeRide;   // HUD STYLE ORIGINAL: the install's Free Ride / challenge layers (compass, timer, Hit Discovery ...; the open core has no page of the game's there)
         Canvas canvas;   // the view's canvas (the career flow's probe reads this field)
 
@@ -43,6 +49,8 @@ namespace Reflex.Port.Hud
         public float RightColumnBottomPx => Shown && view != null ? view.RightColumnBottomPx : 0f;
         /// The left column's bottom (screen px from the top; 0 none), for PRACTICE's lap list (w-lb-practice).
         public float LeftColumnBottomPx => Shown && view != null ? view.LeftColumnBottomPx : 0f;
+        /// The minimap's top edge (share of the screen height from the top; 0 off).
+        public float MinimapTop => Shown && view != null ? view.MinimapTop : 0f;
 
         /// The MODERN HUD has a layout for the race that runs now (a mode it does not cover keeps the game's HUD: OriginalHud.ClientHides).
         public static bool CoversMode { get; private set; } = true;
@@ -77,7 +85,8 @@ namespace Reflex.Port.Hud
             if (!live) live = rt.GetComponent<OriginalLiveUi>();
             float real = Time.unscaledDeltaTime;
             FillModel(real);
-            bool modern = ReflexSettings.HudStyle == HudStyle.Modern;
+            TickCourse();
+            bool modern = ReflexSettings.HudStyle == HudStyle.Modern || Reflex.Port.RxCore.RxSplitScreen.Active;   // (SPLIT SCREEN: both riders the MODERN HUD, the classic one cannot be made twice)
             bool liveHud = live && live.enabled && live.Running && !(live.race && live.Unavailable);
             LiveHudPage = liveHud && HudPageShown();
             // The modes the MODERN HUD lays out. The legacy plugin's live Free Ride page carries the game's own Hit Discovery component and stays the game's
@@ -104,10 +113,95 @@ namespace Reflex.Port.Hud
                     if (!show && view.GroupsShown == 0) view.Visible = false;
                 }
             }
+            SecondHud(unobstructed, real);
             // Gauge-only mode preserves the classic HUD, except its duplicate
             // authored numeric speed. Use actual canvas visibility, not just a preference.
             if (rt.originalHud) rt.originalHud.SetLegacySpeedometerHidden(SpeedometerShown);
             TickOriginalFreeRide(modern, unobstructed && !liveHud, real);
+        }
+
+        // MINIMAP: the lap's centre line, asked of the core once per world (rx_session_course, on the simulation thread between two frames; it
+        // answers 0 until the race has its driver, so asked again every second until then). Only while the option is on and a lap race runs.
+        // A lap race asked at its start also gets its start chute: rx_session_course leaves the nodes before the lap out, rx_session_race_line_ex
+        // gives the nodes ahead of the rider to the end of its section, which at the gate is the chute (HudCourse.Chute).
+        // A Waypoint race: its gates in their order instead (rx_session_course_gates), led in from the
+        // rider's place while no gate is passed (the start); rx_session_course is never asked there (it reads the lap race driver's track
+        // fields, which a waypoint driver does not have).
+        // Both split screen riders ride the same lap: one line for both.
+        long courseWorld = -1; float courseAskAt; HudCourse course; volatile HudCourse courseTaken; long courseTakenWorld; bool courseMissing;
+        // A Waypoint race on a custom track: its road, the track map's line (TrackPictures.RaceLine, read on a pool thread once per world), put
+        // on the course once both are there, if it is one road (a few runs: RoadRuns; Untamed's open-country courses have scattered hints
+        // there, 2026-12-17: Greenfield 60 runs, Del Sol 36, Split Oak's roads 3) and lies on the gates (GateMiss: a road from another course
+        // or at another scale is dropped). Otherwise the gates' straight lines stay.
+        System.Threading.Tasks.Task<(float[] road, int runs)> roadTask; long roadWorld = -1; float[] gateCopy; int gateCount;
+        const float RoadGateMissFeet = 40f;
+        static int RoadRuns(int gates) => 2 + gates / 8;
+        void TickCourse()
+        {
+            long world = rt.WorldGeneration;
+            if (world != courseWorld) { courseWorld = world; course = null; courseAskAt = 0f; roadTask = null; gateCopy = null; }
+            var got = courseTaken;
+            if (got != null) { courseTaken = null; if (courseTakenWorld == world) course = got; }
+            if (Model.mode == HudMode.Waypoint && ReflexSettings.HudMinimap && roadWorld != world)
+            {
+                roadWorld = world;
+                var mod = Reflex.Port.Content.TrackMods.Bound; float scale = Reflex.Port.RxCore.RxMapScale.Current;
+                if (mod != null)
+                    roadTask = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        var pieces = Reflex.Port.Content.TrackPictures.RaceLine(mod, "-wp", out string name);
+                        var road = HudCourse.RoadFrom(pieces, scale, out int runs);
+                        Debug.Log(road != null ? $"[Minimap] {mod.id}: the road from {name}, {road.Length / 4} pieces in {runs} runs" : $"[Minimap] {mod.id}: no road line, the gates' straight lines");
+                        return (road, runs);
+                    });
+            }
+            if (course != null && course.gates && course.road == null && roadTask != null && roadTask.IsCompleted && gateCopy != null)
+            {
+                var (road, runs) = roadTask.Status == System.Threading.Tasks.TaskStatus.RanToCompletion ? roadTask.Result : (null, 0); roadTask = null;
+                float miss = HudCourse.GateMiss(road, gateCopy, gateCount);
+                bool one = runs <= RoadRuns(gateCount), on = miss <= RoadGateMissFeet;
+                if (road != null) Debug.Log($"[Minimap] the road lies {miss:0.0} ft from the gates (middle gate), {runs} runs" + (one && on ? "" : !one ? ": scattered, not one road: the gates' straight lines" : ": not this course's: the gates' straight lines"));
+                if (road != null && one && on) course.road = road;
+            }
+            Model.course = course; model2.course = course;
+            var mode = Model.mode;
+            bool lapRace = mode == HudMode.Race || mode == HudMode.Eliminator || mode == HudMode.Overtake || mode == HudMode.Outrun || mode == HudMode.SectionRace;
+            bool waypoint = mode == HudMode.Waypoint;
+            // (asked once the race is under way, its countdown at the earliest: before it the rider is not placed at the start yet)
+            if (course != null || courseMissing || !ReflexSettings.HudMinimap || !(lapRace || waypoint) || !Model.valid || Model.state < 1 || !rt.Running || rt.SimDriver == null || Time.unscaledTime < courseAskAt) return;
+            courseAskAt = Time.unscaledTime + 1f;
+            // the rider's place when it is at the start (the countdown, or the first moments of the race before a lap or a gate is done):
+            // where the chute or the way to the first gate leads in from
+            // (a Powercross or an Unleashed national starts behind the line: lap -1)
+            bool atStart = Model.mapKnown && (Model.state == 1 || Model.state == 2 && Model.raceTime < 5f) && Model.lapsCompleted <= 0 && Model.gatesPassed == 0;
+            float startX = Model.mapX, startZ = Model.mapZ;
+            rt.SimDriver.BetweenFrames(session =>
+            {   // (the simulation thread)
+                try
+                {
+                    var buf = new float[3 * Reflex.Port.RxCore.RxCourse.MaxPoints];
+                    if (waypoint)
+                    {   // the gates in order; more than one lap: the route loops back to the first gate
+                        int g = Reflex.Port.RxCore.RxCourse.Gates(session, buf, out int laps);
+                        if (g >= 2) { gateCopy = (float[])buf.Clone(); gateCount = g; courseTakenWorld = world; courseTaken = HudCourse.FromGates(buf, g, laps > 1, atStart, startX, startZ); }
+                        return;
+                    }
+                    int n = Reflex.Port.RxCore.RxCourse.Line(session, buf, out bool closed, out _);
+                    if (n < 8) return;
+                    float[] chute = null; int chuteN = 0;
+                    try
+                    {
+                        // (a chute is a few dozen nodes, a few hundred on a converted track with nodes 2 ft apart; its section can go on round the lap)
+                        var line = new float[3 * 1024];
+                        int ln = Reflex.Port.RxCore.RxApiNative.rx_session_race_line_ex(session, line, (uint)(line.Length / 3), out int lineClosed);
+                        chute = new float[line.Length + 6];   // (the rider at the gate first, the join last)
+                        chuteN = HudCourse.Chute(buf, n, line, ln, lineClosed != 0, ln >= line.Length / 3, chute, atStart, startX, startZ);
+                    }
+                    catch (System.EntryPointNotFoundException) { }   // (an older core: the lap without its chute)
+                    courseTakenWorld = world; courseTaken = HudCourse.Make(chute, chuteN, buf, n, closed, false);
+                }
+                catch (System.EntryPointNotFoundException) { courseMissing = true; }   // an older core: no minimap
+            });
         }
 
         // A fill that throws (bad install data) must not stop the HUD: the clock, the lap and the rest still draw from what was filled, and the
@@ -119,6 +213,32 @@ namespace Reflex.Port.Hud
             catch (System.Exception e)
             {
                 if (e.Message != fillError) { fillError = e.Message; Debug.LogException(e); }
+            }
+        }
+
+        // SPLIT SCREEN (w-split): the second rider's HUD. The model is filled whenever the world has a second rider (its event baselines stay
+        // in step through a one-view spell); the view is on only while two views are shown, and goes at once when they collapse (its safe
+        // root is the whole screen then: no fade there). unobstructed is the first rider's (the menus, the intro card, H, Post: the same for both).
+        void SecondHud(bool unobstructed, float real)
+        {
+            var src = Reflex.Port.RxCore.RxSplitScreen.Active ? rt.SplitHud : null;
+            bool have = src != null && src.Valid;
+            if (have)
+            {
+                try { model2.Fill(src, rt.paused ? 0f : real); }
+                catch (System.Exception e) { if (e.Message != fillError2) { fillError2 = e.Message; Debug.LogException(e); } }
+            }
+            bool two = have && Reflex.Port.RxCore.RxSplitScreen.TwoViews;
+            int p2 = two && unobstructed && model2.Covered ? 2 : 0;
+            if (p2 != 0 && view2 == null) { view2 = ReflexHudView.Create(transform, "Modern HUD (player 2)", 11, 1); view2.Options.FromSettings(); }
+            if (view2 == null) return;
+            if (!two) { if (view2.Visible) { view2.Visible = false; view2.Snap(); } return; }
+            if (p2 != 0 && !view2.Visible) view2.Visible = true;
+            if (Time.unscaledTime >= optionsAt2) { optionsAt2 = Time.unscaledTime + 0.25f; view2.Options.FromSettings(); }
+            if (view2.Visible)
+            {
+                view2.Apply(model2, real, p2);
+                if (p2 == 0 && view2.GroupsShown == 0) view2.Visible = false;
             }
         }
 
@@ -209,6 +329,7 @@ namespace Reflex.Port.Hud
             if (rt && rt.originalHud) rt.originalHud.SetLegacySpeedometerHidden(false);
             if (LiveHudHidden) HideLiveHud(false);
             if (view != null) view.Visible = false;
+            if (view2 != null) view2.Visible = false;
             originalFreeRide?.Hide();
         }
 

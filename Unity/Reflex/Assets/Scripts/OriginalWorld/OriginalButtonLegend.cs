@@ -33,7 +33,7 @@ namespace Reflex.Port.OriginalWorld
         readonly Dictionary<string, float> animLength = new Dictionary<string, float>();
         readonly Dictionary<string, string> loc;
         readonly ReflexUiData data;
-        bool pad;
+        bool pad, ps;
         static Dictionary<string, string> keyboard;
 
         public OriginalButtonLegend(RectTransform parent)
@@ -122,14 +122,14 @@ namespace Reflex.Port.OriginalWorld
         public void Tick(float dt)
         {
             tree.Tick(dt);
-            bool devicePad = Gamepad.current != null;
+            bool devicePad = Gamepad.current != null, devicePs = devicePad && Reflex.Port.OpenFrontEnd.OuGlyphs.PlayStationPad;
             bool relayout = false;
             foreach (var e in entries.Values)
             {
                 if (e.hideTimer >= 0) { e.hideTimer -= dt; if (e.hideTimer < 0) { OriginalUiTree.SetVisible(e.container, false); relayout = true; } }
-                if (devicePad != pad && e.requested) RefreshIcon(e, devicePad);
+                if ((devicePad != pad || devicePs != ps) && e.requested) RefreshIcon(e, devicePad);
             }
-            pad = devicePad;
+            pad = devicePad; ps = devicePs;
             if (relayout) Layout();
         }
 
@@ -160,7 +160,15 @@ namespace Reflex.Port.OriginalWorld
         {
             if (e.icon == null) return;
             if (!ReflexKeyMapGlyphs.PortHints) { e.glyph.enabled = false; e.key.gameObject.SetActive(false); return; }   // the PC game's KeyMap image: UIEmpty (OriginalInput.cs ReflexKeyMapGlyphs)
-            if (usePad && PadSprite.TryGetValue(e.name, out var sn) && data.Atlas("BaseLocalized", "ControllerButtons").TryGetValue(sn, out var sp))
+            Texture2D psPic = usePad && Reflex.Port.OpenFrontEnd.OuGlyphs.PlayStationPad ? Reflex.Port.OpenFrontEnd.OuGlyphs.PsPicture(e.name) : null;
+            if (psPic)
+            {   // a PlayStation pad: its own button (Textures/Ps*.png, square), fitted into the icon's slot
+                e.glyph.texture = psPic; e.glyph.uvRect = new Rect(0, 0, 1, 1);
+                Vector2 slot = e.icon.rect.sizeDelta; float side = Mathf.Min(slot.x, slot.y);
+                ((RectTransform)e.glyph.transform).sizeDelta = new Vector2(side, side);
+                e.glyph.enabled = true; e.key.gameObject.SetActive(false);
+            }
+            else if (usePad && PadSprite.TryGetValue(e.name, out var sn) && data.Atlas("BaseLocalized", "ControllerButtons").TryGetValue(sn, out var sp))
             {
                 e.glyph.texture = OriginalUiAssets.Texture(data.TextureKeyOf("BaseLocalized", sp.texture));
                 e.glyph.uvRect = new Rect(sp.u0, 1f - sp.v1, sp.u1 - sp.u0, sp.v1 - sp.v0);

@@ -11,6 +11,7 @@
 #include "vehicle_atv_wheels.h"
 #include "phys_terrain.h"
 #include "phys_studio.h"
+#include "map_scale.h"
 
 #ifndef RX_ORACLE
 uint32_t rx_crt_atexit(uint32_t handler); /*008f9fbf product exit policy*/
@@ -58,6 +59,8 @@ rx_v4 rx_world_terrain_layer1_factor(rx_addr point, rx_addr owner) {
     uint32_t mat;
     WORLD_CALL_SP(0, mat = phys_terrain_material_at(owner, point, 1, NULL, NULL));
     world_frame_leave(&f);
+    /* FREE RIDE COURSE DRAG (port, map_scale.h): a custom track's Free Ride reads its off-course drag classes as the course's */
+    if (mat > 1 && rx_ms_custom_track()) mat = rx_ms_free_ride_course_drag(mat);
     if (g_rx_ps_grip_on) {   /* PHYSICS STUDIO (port, phys_studio.h): the config's drag factors (every vehicle) */
         const float k = rx_ps_drag(mat, mat == 0 ? 0.0f : mat == 2 ? 0.75f : mat == 3 ? 1.0f : 0.25f);
         return k == 0.0f ? v4_zero() : v4(k, 0.0f, 0.0f, 0.0f);

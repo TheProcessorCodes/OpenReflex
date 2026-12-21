@@ -13,6 +13,14 @@
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
 
+// OPENGL TEXTURE BUDGET: an OpenGL Core device binds at most 32 textures to a fragment program (Mesa and most drivers), and the player
+// refuses a variant over that: whatever draws with it stays blank (the ground and the Alive scenery on Linux in 1.8.0). The ground and
+// scenery shaders fit under it there by sharing textures that are never used together (Editor/Tests/GlTextureCountTests.cs counts every
+// variant). Vulkan takes the same layout (its limit on Linux drivers is unknown). C#: Scripts/Rendering/ReflexTextureBudget.cs.
+#if defined(SHADER_API_GLCORE) || defined(SHADER_API_VULKAN)
+#define RFX_TEXTURE_BUDGET 1
+#endif
+
 // --- level lighting (AmbientDirectionalLightRSData), vertex/pixel constants of the original ---
 float4 _RfxSunDir;            // gSunLight c55: unit vector towards the sun = -(light matrix row 2)
 float4 _RfxSunColor;          // gSunLightColor c56 = SunLightColor * SunLightColorIntensity (scenery, characters, vehicles)
@@ -116,8 +124,15 @@ float RfxVolumeShadow(float3 positionWS)
 // Alive's programs square their albedo ((tex * vertex colour)^2: T_Diffuse*, HFB / HFTerrain_vtex*) and multiply it by a deferred light
 // buffer: DL_AmdDirLight's sun (N.L x shadow), its fill terms only when the level enables them, and DL_BounceLight's volume.
 float4 _RfxAliveBounceCentre, _RfxAliveBounceHalf, _RfxAliveBounceDims;   // box centre / half extents; dims.xyz grid, w LightScale
+#if defined(RFX_TEXTURE_BUDGET)
+// (the texture budget: O and S side by side along x, O at the cell, S at cell + grid.x; X, Y, Z stacked along the depth, each with a copy of
+// its first and last slice around it, so the bilinear filter at a slab's edge reads what the clamp of a separate texture would)
+TEXTURE3D(_RfxAliveBounceOS); TEXTURE3D(_RfxAliveBounceXYZ);
+float4 _RfxAliveBounceAtlas;   // x: one atlas's depth (slices)
+#else
 TEXTURE3D(_RfxAliveBounceO); TEXTURE3D(_RfxAliveBounceS);
 TEXTURE3D(_RfxAliveBounceX); TEXTURE3D(_RfxAliveBounceY); TEXTURE3D(_RfxAliveBounceZ);
+#endif
 #ifndef RFX_ALIVE_SAMPLER
 SAMPLER(sampler_linear_clamp);
 #define RFX_ALIVE_SAMPLER sampler_linear_clamp
@@ -160,14 +175,25 @@ float3 RfxAliveBounce(float3 P, float3 N)
     uvw = min(saturate(uvw), 0.9999);
     float3 g = uvw * _RfxAliveBounceDims.xyz;
     int3 cell = int3(floor(g));
+    float3 n = N * rsqrt(max(dot(N, N), 1e-12));
+    float3 pos = step(0.0, n) * 0.5;
+#if defined(RFX_TEXTURE_BUDGET)
+    float3 o = LOAD_TEXTURE3D(_RfxAliveBounceOS, cell).xyz;
+    float3 sc = LOAD_TEXTURE3D(_RfxAliveBounceOS, cell + int3((int)_RfxAliveBounceDims.x, 0, 0)).xyz;
+    float3 a = frac(g) * sc + o;
+    float depth = _RfxAliveBounceAtlas.x, slab = depth + 2.0;
+    float az = (1.0 + saturate(a.z) * depth) / (3.0 * slab);   // the X slab; Y one slab on, Z two
+    float3 x = SAMPLE_TEXTURE3D_LOD(_RfxAliveBounceXYZ, RFX_ALIVE_SAMPLER, float3(a.x + pos.x, a.y, az), 0).rgb;
+    float3 y = SAMPLE_TEXTURE3D_LOD(_RfxAliveBounceXYZ, RFX_ALIVE_SAMPLER, float3(a.x + pos.y, a.y, az + 1.0 / 3.0), 0).rgb;
+    float3 z = SAMPLE_TEXTURE3D_LOD(_RfxAliveBounceXYZ, RFX_ALIVE_SAMPLER, float3(a.x + pos.z, a.y, az + 2.0 / 3.0), 0).rgb;
+#else
     float3 o = LOAD_TEXTURE3D(_RfxAliveBounceO, cell).xyz;
     float3 sc = LOAD_TEXTURE3D(_RfxAliveBounceS, cell).xyz;
     float3 a = frac(g) * sc + o;
-    float3 n = N * rsqrt(max(dot(N, N), 1e-12));
-    float3 pos = step(0.0, n) * 0.5;
     float3 x = SAMPLE_TEXTURE3D_LOD(_RfxAliveBounceX, RFX_ALIVE_SAMPLER, float3(a.x + pos.x, a.y, a.z), 0).rgb;
     float3 y = SAMPLE_TEXTURE3D_LOD(_RfxAliveBounceY, RFX_ALIVE_SAMPLER, float3(a.x + pos.y, a.y, a.z), 0).rgb;
     float3 z = SAMPLE_TEXTURE3D_LOD(_RfxAliveBounceZ, RFX_ALIVE_SAMPLER, float3(a.x + pos.z, a.y, a.z), 0).rgb;
+#endif
     float3 w = abs(n) / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-5);
     return (w.x * x + w.y * y + w.z * z) * _RfxAliveBounceDims.w;
 }

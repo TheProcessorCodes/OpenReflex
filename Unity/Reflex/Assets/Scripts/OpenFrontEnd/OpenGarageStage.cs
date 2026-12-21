@@ -10,8 +10,9 @@ namespace Reflex.Port.OpenFrontEnd
 {
     internal sealed class OpenGarageStage
     {
-        /// Where the camera looks. Rider shots: the body part; vehicle shots: a part of the vehicle along its axis.
-        public enum Shot { Overview, Vehicle, Rider, Head, Torso, Legs, Feet, Hands, Front, Rear, Wheels, Low }
+        /// Where the camera looks. Rider shots: the body part; vehicle shots: a part of the vehicle along its axis. Back: the rider from
+        /// behind (his name and number on the jersey's back), always at its own angles.
+        public enum Shot { Overview, Vehicle, Rider, Head, Torso, Legs, Feet, Hands, Front, Rear, Wheels, Low, Back }
 
         readonly Reflex.Port.FrontEnd.FeGarage garage;
         Vector3 aim, aimGoal;
@@ -27,6 +28,8 @@ namespace Reflex.Port.OpenFrontEnd
         public const float FitTightness = 0.74f;
         /// The turntable turns by itself while the player does not touch the stage (REDUCE MOTION: it does not).
         public bool autoTurn = true;
+        /// The turn is held where the shot puts it: no drag, stick or turntable turns it (the rider's back while his name / number is edited).
+        public bool turnLocked;
         /// Logs the axes and bounds the camera works from (REFLEX_GARAGE_DEBUG / tests).
         public static bool Verbose;
         /// Tests: the turntable stays where it is (a screenshot must not catch it turning).
@@ -81,8 +84,9 @@ namespace Reflex.Port.OpenFrontEnd
         /// Frames a shot: the camera eases to it. resetAngles also returns the turn to the shot's own (a new tab, a new subject).
         public void Frame(Shot s, bool resetAngles, bool snap = false)
         {
+            bool back = s == Shot.Back || shot == Shot.Back;   // (into the back view, or out of it: the shot's own angles)
             shot = s;
-            if (resetAngles) { userZoom = 1f; idle = 0f; (yawGoal, pitchGoal) = Angles(s); }
+            if (resetAngles || back) { userZoom = 1f; idle = 0f; (yawGoal, pitchGoal) = Angles(s); }
             if (!holdAim)
             {
                 Aim(out aimGoal, out float radius);
@@ -103,6 +107,7 @@ namespace Reflex.Port.OpenFrontEnd
                 case Shot.Legs: case Shot.Hands: return (54f, 5f);
                 case Shot.Feet: return (50f, 12f);
                 case Shot.Rider: return (46f, 6f);
+                case Shot.Back: return (-90f, 8f);
                 case Shot.Front: return (52f, 8f);
                 case Shot.Rear: return (-48f, 8f);
                 case Shot.Wheels: return (12f, 5f);
@@ -151,12 +156,12 @@ namespace Reflex.Port.OpenFrontEnd
                 case Shot.Wheels:
                     if (bike) { point = Along(b, 0.5f, 0.22f); radius = Mathf.Max(2f, b.extents.magnitude * 0.85f); }
                     break;
-                case Shot.Rider: case Shot.Head: case Shot.Torso: case Shot.Legs: case Shot.Feet: case Shot.Hands:
+                case Shot.Rider: case Shot.Head: case Shot.Torso: case Shot.Legs: case Shot.Feet: case Shot.Hands: case Shot.Back:
                     if (rider)
                     {
                         float h = Mathf.Max(1f, r.size.y);
-                        float cy = shot == Shot.Head ? 0.9f : shot == Shot.Torso ? 0.68f : shot == Shot.Legs ? 0.32f : shot == Shot.Feet ? 0.08f : shot == Shot.Hands ? 0.52f : 0.5f;
-                        float rad = shot == Shot.Head ? 0.2f : shot == Shot.Torso ? 0.34f : shot == Shot.Legs ? 0.36f : shot == Shot.Feet ? 0.2f : shot == Shot.Hands ? 0.3f : 0.62f;
+                        float cy = shot == Shot.Head ? 0.9f : shot == Shot.Torso ? 0.68f : shot == Shot.Legs ? 0.32f : shot == Shot.Feet ? 0.08f : shot == Shot.Hands ? 0.52f : shot == Shot.Back ? 0.6f : 0.5f;
+                        float rad = shot == Shot.Head ? 0.2f : shot == Shot.Torso ? 0.34f : shot == Shot.Legs ? 0.36f : shot == Shot.Feet ? 0.2f : shot == Shot.Hands ? 0.3f : shot == Shot.Back ? 0.44f : 0.62f;
                         point = new Vector3(r.center.x, r.min.y + h * cy, r.center.z);
                         radius = Mathf.Max(0.8f, h * rad);
                     }
@@ -196,6 +201,7 @@ namespace Reflex.Port.OpenFrontEnd
 
         public void Orbit(float yawDelta, float pitchDelta)
         {
+            if (turnLocked) return;
             yawGoal += yawDelta; pitchGoal = Mathf.Clamp(pitchGoal + pitchDelta, -4f, 62f);
             idle = 0f;
         }
@@ -220,7 +226,7 @@ namespace Reflex.Port.OpenFrontEnd
         public void Tick(float dt)
         {
             idle += dt;
-            if (autoTurn && !NoAutoTurn && !OuMotion.Reduced && idle > 4f) yawGoal += 7f * dt;
+            if (autoTurn && !turnLocked && !NoAutoTurn && !OuMotion.Reduced && idle > 4f) yawGoal += 7f * dt;
             float k = 1f - Mathf.Exp(-dt * 9f);
             yaw = Mathf.LerpAngle(yaw, yawGoal, k);
             // keep the goal near the angle so the unwinding is short

@@ -49,7 +49,7 @@ namespace Reflex.Port.Hud
 
         public static void Notify(ReflexSong song, bool skipped, Func<float> audible = null)
         {
-            if (song == null || !Application.isPlaying || !ReflexSettings.NowPlayingPopup) return;
+            if (song == null || !Application.isPlaying || !ReflexSettings.NowPlayingPopup || ReflexSettings.StreamerMode) return;
             Get().Enqueue(song, skipped, audible);
         }
 
@@ -159,7 +159,7 @@ namespace Reflex.Port.Hud
             string title = string.IsNullOrWhiteSpace(s.title) ? "Unknown song" : s.title.Trim();
             string artist = string.IsNullOrWhiteSpace(s.artist) ? "Unknown artist" : s.artist.Trim();
             string line = string.Join("  ·  ", new[] { artist, string.IsNullOrWhiteSpace(s.album) ? null : s.album.Trim(), s.year > 0 ? s.year.ToString() : null }.Where(x => x != null));
-            _source.text = mine ? "YOUR MUSIC" : "THE GAME";
+            _source.text = mine ? "YOUR MUSIC" : string.IsNullOrEmpty(s.source) || s.source == ReflexSong.SourceGame ? "THE GAME" : s.source;   // (an imported soundtrack: MX vs ATV ALIVE / UNTAMED / UNLEASHED)
             float kW = _kicker.preferredWidth + 2f, tagW = kW + Pad * 1.5f;
             var rt = _card;
             if (ride)
@@ -168,7 +168,7 @@ namespace Reflex.Port.Hud
                 // |Artist  ·  Album  ·  Year
                 _title.fontSize = 32; _artist.fontSize = 22;
                 rt.anchorMin = rt.anchorMax = BL; rt.pivot = BL; rt.sizeDelta = new Vector2(CardW, CardH);
-                _group.SetBase(new Vector2(ReflexHudKit.Margin, 150f));
+                _group.SetBase(new Vector2(ReflexHudKit.Margin + ReflexHudView.MinimapInset, 150f));   // (right of the MINIMAP while it is on)
                 float inner = CardW - Bar - Pad * 2;
                 Place(_tag, 0, 0, tagW, TagH); Place(_kicker, Pad * 0.75f, 0, kW, TagH);
                 Place(_source, tagW + 10f, 0, CardW - tagW - 10f, TagH); _source.gameObject.SetActive(true);

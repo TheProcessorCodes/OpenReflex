@@ -102,6 +102,7 @@ static void lap_marker_link(rx_addr m, rx_addr A) {
     ACT_END(L);
 }
 
+void rx_stop_logic_link(rx_addr e);   /* 006bc170 (build_scene_anim_untamed.c) */
 /* the scene's entities of a type (at most 255) into the frame array L + 0x18 (007d2920; overflow flag L + 0xc) */
 static int32_t collect(rx_addr L, rx_addr scene, uint32_t type, int clear) {
     if (clear) for (uint32_t i = 0; i < 0x3fc; i++) SU8(L + 0x18, i, 0);
@@ -137,7 +138,7 @@ void rx_activity_entities_start(rx_addr A) {
         for (int32_t i = 0; i < n; i++) { SU32(ENT(i), 0x1a4, 1); SU32(ENT(i), 0x1a8, 0); }
     }
     n = collect(L, scene, 0x1053, 1);
-    if (n > 0) act_unreached(0x005581e5, "type 0x1053 entities' start (006bc170)");
+    for (int32_t i = 0; i < n; i++) ACT_CALL(0, rx_stop_logic_link(ENT(i)));        /* 006bc170 (EDI = entity; build_scene_anim_untamed.c) */
     n = collect(L, scene, 0x1052, 1);
     for (int32_t i = 0; i < n; i++) {
         const rx_addr e = ENT(i);
@@ -270,6 +271,7 @@ void rx_records_join(uint32_t slot, rx_addr rec, uint32_t vid, uint32_t type, ui
      * update, the leave's commit and its highlight scan do nothing (each of them tests the row) */
     if (rx_ms_records_off()) return;   /* (BASE SCALE: a track at its own default scale keeps them) */
     if (rx_ms_custom_track()) return;   /* MODS/TRACKS (port, map_scale.h): nor does a custom track */
+    if (rx_ms_any_vehicle()) return;   /* ANY VEHICLE (port, map_scale.h): nor a vehicle or class the event type never offered */
     if (rx_ps_records_off()) return;   /* PHYSICS STUDIO (port, phys_studio.h): changed physics keeps no offline records either */
     const rx_addr entry = rx_sp();
     ACT_FRAME(L, 0x100, 4);

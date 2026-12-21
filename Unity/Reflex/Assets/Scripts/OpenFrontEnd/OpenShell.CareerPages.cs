@@ -65,7 +65,7 @@ namespace Reflex.Port.OpenFrontEnd
             var go = OcUi.Button(OpenContent.Str("STR_CONTINUE", "CONTINUE").ToUpperInvariant(), "career-welcome-accept", accept, body);
             var column = new List<VisualElement> { row, go }; OuWidgets.LinkColumn(column);
             OcUi.Plaque(OuUi.Div("oc-bottom", _layer), OpenContent.Str("STR_CAREER", "MOTOCAREER").ToUpperInvariant());
-            Action back = ShowMain;
+            Action back = ShowCareerModes;   // (the career modes page it was opened from: REFLEX)
             OcUi.Legend(_layer, (OuUi.KeySubmit, "SELECT", null), (OuUi.KeyCancel, OpenContent.Str("STR_BACK", "BACK").ToUpperInvariant(), back));
             _nav.OnCancel = () => { back(); return true; };   // (the original has no Back here; leaving without accepting asks again next time)
             _nav.DefaultItem = () => row; _nav.Focus(row);
@@ -203,7 +203,7 @@ namespace Reflex.Port.OpenFrontEnd
                 if (item.equipped) OcUi.Tag(row, "EQUIPPED", "good");
                 row.RegisterCallback<FocusInEvent>(_ =>
                 {
-                    scroll.ScrollTo(row);
+                    OuUi.ScrollToFocused(scroll, row);
                     perfTitle.text = item.title.ToUpperInvariant();
                     bars.Clear();
                     foreach (var s in OpenGarageData.Stats(item.id, item.playerVehicle)) QuickViewBars(bars, s);

@@ -31,6 +31,7 @@
 #include "loop_platform.h"
 #include "phys_terrain.h"
 #include "map_scale.h"
+#include "race_stuck_watch.h"   /* PORT ADDITION: the "-racewatch" marker */
 #include "../src/fmt_db.h"
 #include "../src/fmt_scene.h"
 #include "../src/fmt_vfs.h"
@@ -39,6 +40,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 /* the original's .data / .rdata constants */
 #define TRK_LOCK        0x00ae1cf0u   /* the track block's critical section (shared with 00536ca0) */
@@ -360,7 +362,47 @@ static void track_map_scale(rx_addr block) {
 /* ======================================================================================================================== */
 /* FUN_00536ef0: the track definition                                                                                       */
 
+/* FREE RIDE TRACK REGION (port addition, map_scale.h): the event world's own level (the event's location) on a mounted custom track:
+ * its "<level>-fmxreset" tdf-typed asset (the bytes TDFAsset holds) becomes the reset region; any other event world clears it */
+static void track_region_load(rx_addr level) {
+    const char* lv = track_cstr(level);
+    if (!lv[0] || strcasecmp(lv, rx_event_spec_get()->location) != 0) return;
+    rx_ms_track_region_set(0, 0);
+    rx_ms_mesh_ground_set(0, 0);
+    rx_rsw_set(0, 0);
+    if (!rx_ms_track_boundary()) return;
+    ACT_FRAME(R, 0x110, 2);
+    const rx_addr nm = R + 0xc;
+    const rx_addr db = U32(U32(0, 0x00a95844), 8);
+    rx_addr handle;
+    /* MESH GROUND (port addition, map_scale.h): the track's "<level>-meshground" marker */
+    track_format(nm, "%s-meshground", lv);
+    ACT_CALLR(handle, 4, rx_database_vf_handle(db, nm, 0x666474u /* 'tdf' */, 0, 0));
+    if (handle) {
+        const rx_addr ma = U32(handle, 0x44), mm = ma ? U32(ma, 0x10) : 0;
+        if (mm) rx_ms_mesh_ground_set(U32(mm, 4), U32(mm, 8));
+        if (rx_ms_mesh_ground()) fprintf(stderr, "rxcore: MESH GROUND %s-meshground: wheels on collision entities read the zone maps\n", lv);
+    }
+    /* RACE STUCK WATCH (port addition, race_stuck_watch.c): the track's "<level>-racewatch" marker (Untamed's event courses) */
+    track_format(nm, "%s-racewatch", lv);
+    ACT_CALLR(handle, 4, rx_database_vf_handle(db, nm, 0x666474u /* 'tdf' */, 0, 0));
+    if (handle) {
+        const rx_addr ra = U32(handle, 0x44), rm = ra ? U32(ra, 0x10) : 0;
+        if (rm) rx_rsw_set(U32(rm, 4), U32(rm, 8));
+        if (rx_rsw_on()) fprintf(stderr, "rxcore: RACE STUCK WATCH %s-racewatch: a racing AI that makes too little progress along the course is reset\n", lv);
+    }
+    track_format(nm, "%s-fmxreset", lv);
+    ACT_CALLR(handle, 4, rx_database_vf_handle(db, nm, 0x666474u /* 'tdf' */, 0, 0));
+    ACT_END(R);
+    if (!handle) return;
+    const rx_addr asset = U32(handle, 0x44), ms = asset ? U32(asset, 0x10) : 0;
+    if (!ms) return;
+    rx_ms_track_region_set(U32(ms, 4), U32(ms, 8));
+    fprintf(stderr, "rxcore: FREE RIDE TRACK REGION %s-fmxreset: %u triangles (the track's own reset region)\n", lv, rx_ms_track_region_count());
+}
+
 uint32_t rx_track_load(rx_addr level, rx_addr block, uint32_t kind, uint32_t area) {
+    if (kind == 8 && area == 0) track_region_load(level);
     const rx_addr sp0 = rx_sp();
     const rx_addr L = ((sp0 - 4) & ~15u) - 0x2d4 - 12;        /* push ebp; and esp,-16; sub 0x2d4; push ebx / esi / edi */
     rx_set_sp(L);
@@ -618,6 +660,9 @@ uint32_t rx_track_load(rx_addr level, rx_addr block, uint32_t kind, uint32_t are
                     /* MTX contains riding decks above the heightfield. Keep the authored
                      * route on that collision layer, including AI recovery/respawn. */
                     if(fmt_modtrack_racing() && (kind==0 || kind==1))SF32(n,off[k]+4,fmt_modtrack_ride_height(F32(n,off[k]),F32(n,off[k]+8),source_y,F32(n,off[k]+4),rx_ms_scale()));
+                    /* MESH GROUND (port addition, mesh_ground_height.c): on a mesh-ground track these heights are the token heightfield's;
+                     * the level's collision does not exist yet here, so the node points are seated on the mesh ground when the roaming
+                     * first uses the track (rx_ms_mesh_ground_track_ensure, part C) */
                 }
                 if (n == 0) break;
                 float mxx = F32(block, 0x300), mnz = F32(block, 0x308);

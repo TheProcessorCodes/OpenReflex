@@ -6,7 +6,9 @@ namespace Reflex.Port.OriginalWorld
     // weights) deformed over the nodes its vertices are weighted to, as the game's skinned draw does: each vertex is the weighted sum of
     // its bones' liveWorld(node) * inverse(bindWorld(node)). The mods put cables, brake lines, the rear shock and fork boots in such
     // surfaces and bind the surface to any node (VenusF: frame, swingarm and fork vertices in a surface bound to OBJ_UPR_Forks), so the
-    // rigid placement by the binding node that the original bikes' skinned fenders get would steer the rear shock with the bars.
+    // rigid placement by the binding node would steer the rear shock with the bars.
+    // The original motocross bikes' rear fender is skinned the same way (OBJ_Frame blended with NDE_BCK_FenderVIB, the node the game
+    // shakes every frame: ReflexBikeModel.Build "FENDER VIBRATION"); a part whose renderer a further LOD has switched off is left alone.
     //
     // The bones are empty transforms beside the parts (ReflexBikeModel.Build), posed by OriginalBikePose like every part (and recorded /
     // played back by the replay with them); the mesh is model space at the bind pose. Each LateUpdate (after the pose, the replay's
@@ -20,12 +22,13 @@ namespace Reflex.Port.OriginalWorld
         Vector3[] basePos, baseNrm, pos, nrm;
         Vector4[] baseTan, tan;
         Mesh mesh;
+        Renderer shown;
         Matrix4x4[] live, last;
 
         /// The bone slots used by the mesh's vertices (bones[k]) and per vertex up to four (slot, weight) pairs; the mesh holds the bind pose.
         public void Bind(Mesh m, Transform[] boneTransforms, int[] slots, float[] weights)
         {
-            mesh = m; bones = boneTransforms; index = slots; weight = weights;
+            mesh = m; bones = boneTransforms; index = slots; weight = weights; shown = GetComponent<Renderer>();
             basePos = m.vertices; baseNrm = m.normals; var t = m.tangents; baseTan = t != null && t.Length == basePos.Length ? t : null;
             pos = new Vector3[basePos.Length]; nrm = new Vector3[basePos.Length]; tan = baseTan != null ? new Vector4[basePos.Length] : null;
             live = new Matrix4x4[bones.Length]; last = new Matrix4x4[bones.Length];
@@ -41,7 +44,7 @@ namespace Reflex.Port.OriginalWorld
         public int BoneCount => bones?.Length ?? 0;
         public Transform Bone(int i) => bones[i];
 
-        void LateUpdate() => Deform();
+        void LateUpdate() { if (!shown || shown.enabled) Deform(); }   // (a further LOD is drawn instead: nothing to deform)
 
         /// Re-blends the vertices when a bone moved against this part (false: nothing changed).
         public bool Deform()

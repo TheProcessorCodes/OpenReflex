@@ -13,7 +13,8 @@
  * core/notes/session-reset.md).
  *
  * Platform: Mach-O sections on macOS; isolated .rxdata/.rxbss PE sections on Windows
- * (core/tools/build_windows.sh). Other platforms refuse a second session create. */
+ * (core/tools/build_windows.sh); isolated rxdata/rxbss ELF sections on Linux (core/tools/build_linux.sh renames the core
+ * objects' .data / .bss, so libc's and zlib's statics stay out). Other platforms refuse a second session create. */
 #pragma once
 #ifdef __cplusplus
 extern "C" {
@@ -25,6 +26,9 @@ extern "C" {
 #elif defined(_WIN32)
 #  define RX_RESET_AVAILABLE 1
 #  define RX_RESET_KEEP __attribute__((section(".rxkeep")))
+#elif defined(__linux__)
+#  define RX_RESET_AVAILABLE 1
+#  define RX_RESET_KEEP __attribute__((section("rxkeep")))
 #else
 #  define RX_RESET_AVAILABLE 0
 #  define RX_RESET_KEEP

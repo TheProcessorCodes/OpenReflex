@@ -163,6 +163,8 @@ int fmt_entity_matrix(const fmt_entity* e, float out[16])
     if (c < 0 || fmt_bxml_node_value(e->doc, c, &v) < 0 || v.kind != FMT_BX_MATRIX || v.count != 1) return fmt_fail("entity %u: no matrix", e ? e->id : 0);
     fmt_bx_floats(&v, 0, out);
     if (fmt_modtrack_active() && strstr(e->type,"StartEntityFreeRide")) fmt_modtrack_start(out);
+    if (fmt_modtrack_kit() && fmt_modtrack_kit_entity(e->type, fmt_entity_string(e, "Name"))) fmt_modtrack_kit_matrix(out);
+    if (fmt_modtrack_props() && !strcmp(e->type, "PhysicsRSData")) fmt_modtrack_prop_matrix(e->id, out);
     return 0;
 }
 
@@ -327,11 +329,48 @@ const fmt_entity* fmt_scene_entities(fmt_scene* s, int subscene, int* n)
             return NULL;
         }
         if (fmt_modtrack_active()) {
-            int count=0;
+            int count=0; const fmt_entity* gate=NULL; const fmt_entity* drop=NULL;
+            /* the movable bales (fmt_modtrack_props): the donor's own tuff block of each shape (a PhysicsRSData of that model),
+             * copied once per record with the record's entity id; rs_matrix / fmt_entity_matrix place each copy */
+            fmt_entity tmpl[2]; const char* tmodel[2]={NULL,NULL}; int ntmpl=0;
+            uint32_t nprops=fmt_modtrack_props();
+            for(uint32_t p=0;p<nprops;p++){
+                uint32_t id; const char* model=fmt_modtrack_prop_model(p,&id); int k;
+                for(k=0;k<ntmpl&&strcmp(tmodel[k],model);k++);
+                if(k<ntmpl||ntmpl==2)continue;
+                for(int i=0;i<sc->nents;i++){
+                    const char* am=strcmp(sc->ents[i].type,"PhysicsRSData")?NULL:fmt_entity_asset(&sc->ents[i],"ModelAsset");
+                    if(am&&!strcmp(am,model)){tmpl[ntmpl]=sc->ents[i];tmodel[ntmpl++]=model;break;}
+                }
+            }
             for(int i=0;i<sc->nents;i++) {
                 const char* t=sc->ents[i].type;
-                if (!strcmp(t,"HFTerrainRSData") || strstr(t,"StartEntityFreeRide") || !strcmp(t,"AmbientDirectionalLightRSData"))
+                /* the Reflex start gate kit of an imported race level (fmt_modtrack.h): the gate, its drop bar, the start board */
+                int kit=fmt_modtrack_kit_entity(t,fmt_entity_string(&sc->ents[i],"Name"));
+                if (kit && !strcmp(t,"CollisionRSData")) { if(gate)kit=0; else gate=&sc->ents[i]; }
+                if (kit && !strcmp(t,"DropGateRSData")) { if(drop)kit=0; else drop=&sc->ents[i]; }
+                if (kit || !strcmp(t,"HFTerrainRSData") || strstr(t,"StartEntityFreeRide") || !strcmp(t,"AmbientDirectionalLightRSData"))
                     sc->ents[count++]=sc->ents[i];
+            }
+            if (gate || drop) {   /* (the subscene that holds the kit: Base) */
+                float g[16],d[16]; fmt_bxml_value v; int ok=gate&&drop;
+                for(int k=0;k<2&&ok;k++) {
+                    const fmt_entity* e=k?drop:gate; int c=fmt_entity_field_child(e,"Matrix",0);
+                    ok=c>=0&&fmt_bxml_node_value(e->doc,c,&v)>=0&&v.kind==FMT_BX_MATRIX&&v.count==1;
+                    if(ok)fmt_bx_floats(&v,0,k?d:g);
+                }
+                if(!ok){int kept=0;for(int i=0;i<count;i++)if(!fmt_modtrack_kit_entity(sc->ents[i].type,fmt_entity_string(&sc->ents[i],"Name")))sc->ents[kept++]=sc->ents[i];count=kept;}
+                fmt_modtrack_kit_donor(ok?g:NULL,ok?d:NULL);
+            }
+            if(ntmpl){
+                fmt_entity* grown=(fmt_entity*)fmt_realloc(sc->ents,((size_t)count+nprops+1)*sizeof(fmt_entity));
+                if(grown){
+                    sc->ents=grown;
+                    for(uint32_t p=0;p<nprops;p++){
+                        uint32_t id; const char* model=fmt_modtrack_prop_model(p,&id);
+                        for(int k=0;k<ntmpl;k++) if(!strcmp(tmodel[k],model)){sc->ents[count]=tmpl[k];sc->ents[count].id=id;count++;break;}
+                    }
+                }
             }
             sc->nents=count;
         }

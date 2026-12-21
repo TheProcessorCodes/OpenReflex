@@ -48,11 +48,11 @@ namespace Reflex.Port.OpenFrontEnd
             OcRaceAndRide hub=null;
             int focusSeries=_careerFocusSeries;_careerFocusSeries=-1;
             _careerStarting=false;
-            hub=new OcRaceAndRide(_layer,_nav,ShowHome,choice=>ChooseCareerEvent(choice,presentation,hub));
+            hub=new OcRaceAndRide(_layer,_nav,ShowCareerModes,choice=>ChooseCareerEvent(choice,presentation,hub));
             hub.Locked=()=>ShowLockedPopup();
             hub.CanQuickView=choice=>CareerQuickViewTypes(choice).Count>0 && !choice.Locked;
             hub.QuickView=choice=>ShowCareerVehicleList(choice,()=>{_careerFocusSeries=choice.Entry.SeriesId;ShowOwnedCareer(presentation);});
-            _nav.OnCancel=()=>{ShowHome();return true;};_nav.DefaultItem=()=>hub.DefaultFocus;
+            _nav.OnCancel=()=>{ShowCareerModes();return true;};_nav.DefaultItem=()=>hub.DefaultFocus;
             try
             {
                 if(!RxNativeLoader.IsLoaded)

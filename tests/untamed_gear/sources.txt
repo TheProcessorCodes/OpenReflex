@@ -1,0 +1,10 @@
+# the Untamed rider gear importer (UntamedGear*.cs) and what it uses beyond the converter's foundation (tests/untamed_convert/foundation.txt);
+# repo-relative paths, one per line
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedGear.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedGear.Rig.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedGear.Materials.cs
+# the deterministic PNG writer the Alive bikes and gear use
+Unity/Reflex/Assets/Scripts/Content/AliveImport/AliveBikeMaps.cs
+# the texture enhancer's contract and its Unity-free half (the CPU network, the classic fallback, the downscale), shared with the Unleashed gear
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnGearEnhance.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnGearEnhanceCore.cs

@@ -15,7 +15,6 @@ namespace Reflex.Port.OriginalWorld
         public OriginalWorldRuntime runtime;
         public bool IsOpen => ReflexOptions.IsOpen;
         public int ClosedFrame => ReflexOptions.ClosedFrame;
-        int tab = ReflexOptions.CameraHud;
 
         void Start() { if (!runtime) runtime = GetComponent<OriginalWorldRuntime>(); ApplySavedAudio(); }
 
@@ -26,8 +25,8 @@ namespace Reflex.Port.OriginalWorld
             if (IsOpen) Close(); else if (ReflexOptions.ClosedFrame != Time.frameCount) Open();
         }
 
-        public void Open() { if (!IsOpen) ReflexOptions.Open(tab, () => tab = ReflexOptions.Tab); }
-        public void Close() { if (IsOpen) { tab = ReflexOptions.Tab; ReflexOptions.Close(); } }
+        public void Open() { if (!IsOpen) ReflexOptions.OpenRemembered(); }
+        public void Close() { if (IsOpen) ReflexOptions.Close(); }
 
         void ApplySavedAudio()
         {

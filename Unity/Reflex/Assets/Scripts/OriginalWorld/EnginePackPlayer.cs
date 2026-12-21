@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Reflex.Port.Content;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace Reflex.Port.OriginalWorld
 {
@@ -54,31 +55,101 @@ namespace Reflex.Port.OriginalWorld
     //                 (tests/engine_audio/carrier_reverb).
     //   quality       the WAVs are read as PCM at their own rate (44.1 / 48 / 96 kHz, mono) and mixed as floats: no import, no re-encoding,
     //                 no filter or mixer group (measured: the mix keeps the raw samples' energy above 4 kHz).
+    //   MP3           an imported Untamed mix engine's recordings (EngineSoundPacks.MixPack) are the disc's MP3 streams: Unity decodes them
+    //                 (UnityWebRequestMultimedia, main thread, polled from Ready), the decoder's 529 samples of delay are cut and the stream
+    //                 is cut to its stated length (UntamedWorldSound does the same), and the end is cross-faded into the start
+    //                 (UntamedWorldSound.MakeLoop: Untamed's encoder dropped the last partial frame, the loop would click); then the
+    //                 WAVs and the loudness as above, on the worker.
     public sealed class EnginePackPlayer
     {
         // ---- the decoded samples per pack, shared by every player of the pack and kept for the session ----
         sealed class Loaded { public Dictionary<string, EngineWav.Data> data = new Dictionary<string, EngineWav.Data>(); public float level; }
-        sealed class Bank { public Task<Loaded> load; public Dictionary<string, EngineWav.Data> data; public float level; public string error; }
+        sealed class Bank
+        {
+            public EnginePack pack; public Task<Loaded> load; public Dictionary<string, EngineWav.Data> data; public float level; public string error;
+            public List<string> files; public List<(string file, int samples, UnityWebRequest req)> mp3;   // MP3s still decoding (main thread)
+        }
         static readonly Dictionary<string, Bank> banks = new Dictionary<string, Bank>();
         static Bank BankOf(EnginePack p)
         {
-            if (banks.TryGetValue(p.id, out var b)) return b;
-            var files = p.layers.SelectMany(l => l).Select(s => s.wav).Append(p.limiterWav).Where(f => !string.IsNullOrEmpty(f)).Distinct().ToList();
-            b = new Bank { load = Task.Run(() =>
+            // by id, as before (a rescan's new pack object keeps the decoded samples); a re-imported Unleashed set is a new object: decoded again
+            string key = p.unleashed != null ? p.id + "#" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(p.unleashed) : p.id;
+            if (banks.TryGetValue(key, out var b)) return b;
+            var samples = p.layers.SelectMany(l => l).Where(s => !string.IsNullOrEmpty(s.wav)).ToList();
+            var files = p.unleashed != null ? p.unleashed.sounds.Select(s => s.file).ToList()
+                                            : samples.Select(s => s.wav).Append(p.limiterWav).Where(f => !string.IsNullOrEmpty(f)).Distinct().ToList();
+            b = new Bank { pack = p, files = files };
+            var mp3 = files.Where(f => f.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (mp3.Count > 0)
+            {
+                b.mp3 = new List<(string, int, UnityWebRequest)>();
+                foreach (var f in mp3)
+                {
+                    UnityWebRequest req = null;
+                    try
+                    {
+                        req = UnityWebRequestMultimedia.GetAudioClip(new Uri(f).AbsoluteUri, AudioType.MPEG);
+                        ((DownloadHandlerAudioClip)req.downloadHandler).streamAudio = false;
+                        req.SendWebRequest();
+                    }
+                    catch (Exception e) { Debug.LogWarning("[EngineSounds] " + f + ": " + e.Message); req?.Dispose(); req = null; }
+                    b.mp3.Add((f, samples.FirstOrDefault(s => s.wav == f)?.streamSamples ?? 0, req));
+                }
+            }
+            else b.load = Load(b, new Dictionary<string, EngineWav.Data>());
+            banks[key] = b;
+            return b;
+        }
+        // the WAVs and the loudness on a worker (pre: what is decoded already, the MP3s)
+        static Task<Loaded> Load(Bank b, Dictionary<string, EngineWav.Data> pre)
+        {
+            var p = b.pack; var files = b.files;
+            return Task.Run(() =>
             {
                 var r = new Loaded();
-                foreach (var f in files) r.data[f] = EngineWav.ReadMono(f);
-                try { r.level = EnginePackLoudness.Level(p, r.data); }
+                foreach (var kv in pre) r.data[kv.Key] = kv.Value;
+                foreach (var f in files) if (!r.data.ContainsKey(f) && !f.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) r.data[f] = EngineWav.ReadMono(f);
+                try { r.level = p.unleashed != null ? UnleashedEngineAudio.Level(p.unleashed, r.data) : EnginePackLoudness.Level(p, r.data); }
                 catch (Exception e) { Debug.LogWarning("[EngineSounds] loudness of " + p.name + ": " + e.Message); }
                 return r;
-            }) };
-            banks[p.id] = b;
-            return b;
+            });
+        }
+        const int Mp3DecoderDelay = 529;
+        /// The MP3s once Unity has decoded them all (main thread): mono floats, the decoder delay cut, cut to the stated length, looped.
+        static bool Mp3Done(Bank b)
+        {
+            if (b.mp3 == null) return true;
+            foreach (var m in b.mp3) if (m.req != null && !m.req.isDone) return false;
+            var pre = new Dictionary<string, EngineWav.Data>();
+            foreach (var (file, stated, req) in b.mp3)
+            {
+                if (req == null) continue;
+                try
+                {
+                    if (req.result != UnityWebRequest.Result.Success) throw new System.IO.IOException(req.error);
+                    var clip = DownloadHandlerAudioClip.GetContent(req);
+                    if (!clip) throw new System.IO.IOException("no clip");
+                    int ch = Math.Max(1, clip.channels), total = clip.samples;
+                    var buf = new float[total * ch]; clip.GetData(buf, 0);
+                    int rate = clip.frequency; UnityEngine.Object.Destroy(clip);
+                    int len = Math.Min(stated > 0 ? stated : total, total - Mp3DecoderDelay);
+                    if (len < 64) throw new System.IO.IOException("an empty recording");
+                    var mono = new float[total];
+                    for (int i = 0; i < total; i++) { float sum = 0f; for (int c = 0; c < ch; c++) sum += buf[i * ch + c]; mono[i] = sum / ch; }
+                    var loop = UntamedWorldSound.MakeLoop(mono, Mp3DecoderDelay, len, 1, out _);
+                    pre[file] = new EngineWav.Data { samples = loop, rate = rate, name = System.IO.Path.GetFileNameWithoutExtension(file) };
+                }
+                catch (Exception e) { Debug.LogWarning("[EngineSounds] " + file + ": " + e.Message); }
+                finally { req.Dispose(); }
+            }
+            b.mp3 = null;
+            b.load = Load(b, pre);
+            return true;
         }
         static bool Ready(Bank b)
         {
             if (b.data != null) return true;
-            if (b.error != null || !b.load.IsCompleted) return false;
+            if (b.error != null || !Mp3Done(b) || !b.load.IsCompleted) return false;
             if (b.load.IsFaulted) { b.error = b.load.Exception?.GetBaseException().Message; Debug.LogWarning("[EngineSounds] " + b.error); return false; }
             b.data = b.load.Result.data; b.level = b.load.Result.level;
             Debug.Log("[EngineSounds] " + b.data.Count + " samples of " + b.data.Values.FirstOrDefault()?.name + "..: A-weighted level " + b.level.ToString("F4") + " at gain 1 (450F loudness gain " + (b.level > 0f ? TargetALevel / b.level : 0f).ToString("F3") + ")");
@@ -139,6 +210,8 @@ namespace Reflex.Port.OriginalWorld
         readonly GameObject node;
         readonly List<(EnginePack.Sample s, int layer)> voices = new List<(EnginePack.Sample, int)>();
         EnginePackMixer mixer;
+        UnleashedEngineAudio unleashed;   // an Unleashed set's state machine and voices (pack.unleashed), instead of the layers
+        static int s_seeds;               // (each Unleashed engine draws its own random recordings)
         AudioSource output;
         readonly OriginalReverb reverb;
         AudioReverbFilter reverbFilter;
@@ -147,10 +220,14 @@ namespace Reflex.Port.OriginalWorld
         bool built, atLimiter;
         float rpmNorm = -1f, throttle, limiterHeld, limiterGain;
         public EnginePack Pack => pack;
+        /// SPLIT SCREEN (w-split): this pack is placed for the second listener (OriginalAudio.Hear's hysteresis; the caller's, main thread).
+        public bool HeardBy2;
         /// w-packrpm: this rider's audio rpm / load model (OriginalVehicleSound steps it and passes its output to Update).
         public readonly EnginePackRpm AudioRpm = new EnginePackRpm();
         /// Diagnostics: the last frame's normalized pack rpm, the throttle mix, and each voice's (layer, file, volume, pitch).
         public float LastNorm => rpmNorm;
+        /// An Unleashed set's engine state ("power", "idle" ...; null: not an Unleashed set or not loaded yet).
+        public string UnleashedState => unleashed?.Machine.StateName;
         public float LastOn { get; private set; }
         public bool LimiterOn => atLimiter;
         /// The pack's loudness gain (1 before its samples are decoded) and the output limiter's deepest gain reduction since the last frame (dB, <= 0).
@@ -187,12 +264,18 @@ namespace Reflex.Port.OriginalWorld
         void Build(Bank b)
         {
             built = true;
+            if (pack.unleashed != null) { unleashed = new UnleashedEngineAudio(pack.unleashed, b.data, AudioSettings.outputSampleRate, (uint)System.Threading.Interlocked.Increment(ref s_seeds) * 2654435761u); Output(unleashed.Mixer); return; }
             var list = new List<(float[] data, int rate, bool loop)>();
             for (int l = 0; l < 2; l++)
                 foreach (var s in pack.layers[l])
                     if (b.data.TryGetValue(s.wav, out var d)) { voices.Add((s, l)); list.Add((d.samples, d.rate, true)); }
             if (!string.IsNullOrEmpty(pack.limiterWav) && b.data.TryGetValue(pack.limiterWav, out var ld)) { limiterVoice = list.Count; list.Add((ld.samples, ld.rate, true)); }
             mixer = new EnginePackMixer(list, AudioSettings.outputSampleRate, new System.Random(pack.id.GetHashCode()));
+            Output(mixer);
+        }
+
+        void Output(IEngineMix mix)
+        {
             var go = new GameObject("pack output"); go.transform.SetParent(node.transform, false);
             output = go.AddComponent<AudioSource>();
             output.clip = Ones(); output.loop = true; output.playOnAwake = false; output.dopplerLevel = 0f; output.spatialBlend = 1f;
@@ -202,7 +285,7 @@ namespace Reflex.Port.OriginalWorld
             // zone: the zone's send is taken from the clip (the constant-1 carrier) before EnginePackFilter, see the header. The reverb filter after
             // the mixer's filter gets the real mix; it is added second, so it runs second.
             output.bypassReverbZones = true;
-            go.AddComponent<EnginePackFilter>().mixer = mixer;
+            go.AddComponent<EnginePackFilter>().mixer = mix;
             if (reverb != null) { reverbFilter = go.AddComponent<AudioReverbFilter>(); reverbFilter.enabled = false; }
             output.Play();
         }
@@ -228,14 +311,22 @@ namespace Reflex.Port.OriginalWorld
         /// One render frame: the rider's telemetry (rpm, the engine's idle and max rpm, throttle, airborne, the engine size the pack stands in for),
         /// the position, the Engine channel gain.
         /// audioRpm / audioThrottle (w-packrpm, EnginePackRpm; -1 = the true values): what the voices follow; the limiter keeps the true rpm / throttle.
+        /// An Unleashed set (pack.unleashed) reads instead: speed (ft/s, -1 = derived from the position), clutch, driveOn (false while the rider
+        /// is held at the start line) and computer (a computer rider: the machine's AI); rpm and gear mean nothing to it.
         public void Update(float rpm, float idleRpm, float maxRpm, float throttleIn, bool airborne, int engineSize, Vector3 position, float channelGain, float dt,
-                           float audioRpm = -1f, float audioThrottle = -1f)
+                           float audioRpm = -1f, float audioThrottle = -1f, float speed = -1f, bool clutch = false, bool driveOn = true, bool computer = false)
         {
             node.transform.position = position;
             var b = BankOf(pack);
             if (!Ready(b)) return;
             if (!built) Build(b);
             ApplyReverb();
+            if (unleashed != null)
+            {
+                LoudnessGain = LoudnessOf(b, pack, engineSize);
+                unleashed.Update(dt, airborne, driveOn, throttleIn, speed, clutch, computer, position, channelGain * LoudnessGain * pack.trim);
+                return;
+            }
             if (maxRpm <= 0f) maxRpm = pack.maxRpm;
             if (idleRpm <= 0f || idleRpm >= maxRpm) idleRpm = maxRpm * 0.12f;
             float frac = Mathf.Clamp01(((audioRpm >= 0f ? audioRpm : rpm) - idleRpm) / (maxRpm - idleRpm));
@@ -278,14 +369,14 @@ namespace Reflex.Port.OriginalWorld
             atLimiter = limit;
         }
 
-        public void Destroy() { if (node) UnityEngine.Object.Destroy(node); voices.Clear(); mixer = null; output = null; }
+        public void Destroy() { if (node) UnityEngine.Object.Destroy(node); voices.Clear(); mixer = null; unleashed = null; output = null; }
     }
 
     /// The pack's own mixer (w-packpeak), run on the audio thread by EnginePackFilter: every voice resampled with 4-point Hermite
     /// interpolation into one mono sum (volume and pitch ramp linearly to the targets the main thread set, over each buffer), then
     /// EnginePackLimiter on that sum. The Engine channel gain is in the voices' volumes, so the limiter's ceiling is the output's.
     /// Main thread: SetTarget for every voice, then Commit; audio thread: Mix. tests/engine_audio/offline/packmix.py is the same in Python.
-    public sealed class EnginePackMixer
+    public sealed class EnginePackMixer : IEngineMix
     {
         sealed class Voice { public float[] d; public double step0, pos; public bool loop, playing, play; public float vol, pitch = 1f, tv, tp = 1f; }
         readonly Voice[] v;
@@ -445,6 +536,9 @@ namespace Reflex.Port.OriginalWorld
             }
             return (float)Math.Sqrt(acc);
         }
+
+        /// The A-weighted mean square of a recording played at its own rate (UnleashedEngineAudio.Level).
+        public static double AMeanSquareOf(float[] x, int rate) => AMeanSquare(Spectrum(x, rate), 1.0);
 
         static double AMeanSquare(Spec s, double pitch)
         {

@@ -30,7 +30,7 @@ namespace Reflex.Port.OpenFrontEnd
 {
     public sealed partial class OpenShell : MonoBehaviour
     {
-        public enum Screen { None, Install, Library, Main, Browser, Setup, Options, Loading, Working, Garage, Credits, Motocard, MotoSkills, PhysicsStudio, Play }
+        public enum Screen { None, Install, Library, Main, Browser, Setup, Options, Loading, Working, Garage, Credits, Motocard, MotoSkills, PhysicsStudio, Play, Braap }
 
         /// The front-end scene's original front end (disabled while the shell runs).
         public FrontEndManager original;
@@ -57,13 +57,15 @@ namespace Reflex.Port.OpenFrontEnd
 
         // where a race started from the shell comes back to (the setup page of its event, as the original comes back to its event select)
         static string s_returnEvent; static bool s_returnFreeRide, s_returnPractice;   // (practice: back to the PRACTICE setup page)
-        public static void ResetStatics() { s_returnEvent = null; s_returnFreeRide = false; s_returnPractice = false; s_returnCareer = false; s_returnChallenges = false; ChallengeLaunchOverride = null; QuitOverride = null; OpenSetup.LaunchOverride = null; }
+        public static void ResetStatics() { s_returnEvent = null; s_returnFreeRide = false; s_returnPractice = false; s_returnCareer = false; s_returnChallenges = false; ChallengeLaunchOverride = null; QuitOverride = null; OpenSetup.LaunchOverride = null; CareerExFlow.Clear(); s_returnCareerEx = null; }
 
         void Awake()
         {
             Instance = this;
             Reflex.Port.RxCore.RxMapScale.Reset();   // MAP SCALE: the front end's menu world is always at 100 %
+            Reflex.Port.RxCore.RxAnyVehicle.Reset();   // ANY VEHICLE: set again by such a launch only
             Reflex.Port.RxCore.RxPracticeMode.Reset();   // PRACTICE: set again by a practice launch only
+            Reflex.Port.RxCore.RxTrackWear.Ride(Reflex.Port.RxCore.RxTrackWear.DefaultErosion);   // TRACK EROSION: the menu world wears as the original; a ride's launch sets its own
             Reflex.Port.Rendering.ReflexWeather.SetRide(0, 1);   // WEATHER: the menus (and the loading arena) are CLEAR; a ride's launch sets its own
             Reflex.Port.Options.ReflexClientLive.ApplyFrameRate();
             Root = OuUi.CreateDocument(gameObject);
@@ -107,10 +109,42 @@ namespace Reflex.Port.OpenFrontEnd
         void StartConnected(bool returnToCareer)
         {
             { string root = ReflexInstall.Dir; System.Threading.Tasks.Task.Run(() => RxFiles.Warm(root)); }   // (a packed library's archives opened ahead: Content/RxFiles.cs)
+            CleanUntamedStaging();   // (what an Untamed import that did not end left in Mods/Tracks: OpenShell.UntamedImport.cs)
+            CleanUnleashedStaging();   // (what an Unleashed import that did not end left in the game files: OpenShell.UnleashedImport.cs)
+            if (Environment.GetEnvironmentVariable("REFLEX_MODS_SCAN") == "1")
+            {   // support / tests: every Mods scanner runs now, so the log lists what the game finds in Mods (MODS ANYWHERE: Content/ReflexMods.cs)
+                try { _ = TrackMods.All; _ = BikeMods.All; _ = KitPacks.All; Debug.Log("[Mods] scan: " + RxGear.All.Count() + " rider gear pieces of .rxmods"); }
+                catch (Exception e) { Debug.LogWarning("[Mods] scan: " + e); }
+            }
+            {   // tests: REFLEX_UNLEASHED_IMPORT="<Unleashed folder>|Nat04,SX01" (or "|all") imports those tracks now, without the screens, and
+                // logs each track's result and content hash (tests/unleashed_import: the importer in the real player)
+                string spec = Environment.GetEnvironmentVariable("REFLEX_UNLEASHED_IMPORT");
+                if (!string.IsNullOrEmpty(spec))
+                {
+                    string root = ReflexInstall.Dir; int bar = spec.LastIndexOf('|');
+                    string folder = bar < 0 ? spec : spec.Substring(0, bar), ids = bar < 0 ? "all" : spec.Substring(bar + 1);
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try
+                        {
+                            var found = Reflex.Port.Content.UnleashedImport.UnleashedImporter.Scan(folder, root, System.Threading.CancellationToken.None);
+                            var want = new HashSet<string>(ids.Split(','), StringComparer.OrdinalIgnoreCase);
+                            var pick = found.Ready.Where(t => ids == "all" || want.Contains(t.entry.id)).ToList();
+                            var r = Reflex.Port.Content.UnleashedImport.UnleashedImporter.Import(found, pick, root, new Reflex.Port.Content.UnleashedImport.UnleashedImportOptions { log = m => Debug.Log("[Unleashed import test] " + m) }, null, System.Threading.CancellationToken.None);
+                            RxFiles.Reset();
+                            foreach (var t in r.tracks) Debug.Log("[Unleashed import test] " + t);
+                            Debug.Log("[Unleashed import test] done: " + r.Imported + " of " + r.tracks.Count + " in " + r.seconds.ToString("0.0") + " s");
+                        }
+                        catch (Exception e) { Debug.LogWarning("[Unleashed import test] failed: " + e); }
+                    });
+                }
+            }
             Connected();
+            if (OpenTestRide.PendingReturn == null) OpenGarageData.EndForcedRide();   // (an Alive class's forced bike ends with its ride: OpenSetup.Launch; its tune too)
             if (TestRideReturn()) return;   // back from the garage's TEST RIDE: the garage where it was left (OpenShell.TestRide.cs)
             if (TutorialReturn()) return;   // back from the MotoSkills lessons: the MOTOSKILLS page (OpenShell.Tutorials.cs)
             if (ChallengesReturn()) return;   // back from a Free Ride challenge: the CHALLENGES page (OpenShell.Challenges.cs)
+            if (CareerExReturn()) return;   // back from an expanded career round: settled and paid, its card or the championship (OpenShell.CareerEx.cs)
             if (returnToCareer && Reflex.Port.RxCore.Bridge.OpenReflexSelector.UseOpenReflex)
             {
                 ShowCoreCareer();
@@ -123,6 +157,7 @@ namespace Reflex.Port.OpenFrontEnd
                 ShowSetupPage();
                 return;
             }
+            TuningNoticeStart();   // ACCURATE TUNING: the one-time question about the setups of the old sliders (OpenShell.TuningNotice.cs)
             if (MotocardWelcomeDue()) { ShowMotocardWelcome(ShowMain); return; }   // the first run: the MOTOCARD welcome (OpenShell.Welcome.cs)
             ShowMain();
         }
@@ -152,6 +187,8 @@ namespace Reflex.Port.OpenFrontEnd
             ReleaseGarage();
             WorldStop();
             _assetCancel?.Cancel();
+            StopUntamedImport();   // (a running Untamed scan / import: OpenShell.UntamedImport.cs)
+            StopUnleashedImport();   // (a running Unleashed scan / import: OpenShell.UnleashedImport.cs)
             _input?.Dispose();
             if (OuSound.Player == _sounds) OuSound.Player = null;
             _sounds?.music?.Detach();   // (the static music hooks held the destroyed shell, w-gcspikes)
@@ -164,6 +201,7 @@ namespace Reflex.Port.OpenFrontEnd
         {
             float dt = Time.unscaledDeltaTime;
             _sounds?.Tick(dt);
+            OuDevice.Watch();   // (the key caps follow the device: a change redraws every legend and page cap)
             if (_input == null) return;
             // the options pages over the shell have the keys and the pad (and the frame they close in: the Esc that closed them)
             bool optionsUp = Options.ReflexOptions.IsOpen || Options.ReflexOptions.ClosedFrame == Time.frameCount;
@@ -186,6 +224,7 @@ namespace Reflex.Port.OpenFrontEnd
             using (Platform.ReflexMenuPerf.Measure("arena warm check")) ArenaWarmUpdate();   // (the load arena's session made ahead: OpenShell.LoadArena.cs)
             UpdateBuild();
             RefreshCheckpointNotice();
+            TuningNoticeUpdate();
         }
 
         /// The music tier (App.SetUIMusicTier: the original's pages set 1..5).
@@ -203,6 +242,7 @@ namespace Reflex.Port.OpenFrontEnd
             ReleaseKeyboard();
             ReleaseGarage();
             ReleaseBrowser();
+            if (s != Screen.Braap) ReleaseBraap();   // (OpenShell.Braap.cs: the portrait is the player's again)
             _layer.Clear();
             _layer.ClearClassList();
             _layer.AddToClassList("mxa-layer");
@@ -265,7 +305,7 @@ namespace Reflex.Port.OpenFrontEnd
             var rows = new List<(string, string, string, Action)>
             {
                 ("ou-hub-career", "CAREER", core ? "YOUR PROGRESS · NATIONAL · WAYPOINT RACE" : "MOTOCAREER · SERIES · HEATS AND MOTOS",
-                    () => { if (core) ShowCoreCareer(); else OpenOriginalFor(OriginalEmbed.Purpose.Career); }),
+                    () => { if (core) ShowCareerModes(); else OpenOriginalFor(OriginalEmbed.Purpose.Career); }),   // (the career modes: REFLEX, COMBINED, FOCUSED, CUSTOM)
                 ("ou-hub-race", "RACE", raceTypes, () => ShowBrowser(false)),
                 ("ou-hub-freeride", "FREE RIDE", "EVERY LOCATION · CHALLENGES · NO LAPS · NO RIVALS", () => ShowBrowser(true)),
             };
@@ -290,14 +330,15 @@ namespace Reflex.Port.OpenFrontEnd
         public void ShowMain()
         {
             Clear(Screen.Main);
-            _fromPlay = false;
+            _fromPlay = false; _libraryBack = null;
             SetBackground(HubPicture());
             MusicTier(2);   // MainMenu:Start
             var hub = HubFrame(out var menu, out var small, out var cards);
             var rows = PlayRows();
             var single = HubButton(menu, "PLAY", string.Join(" · ", rows.Select(r => r.label)), ShowPlay);
             single.name = "ou-hub-play";
-            HubButton(menu, "GARAGE", "MOTOCARD · GEAR · VEHICLES · TUNING", ShowGarage).name = "ou-hub-garage";
+            var garage = HubButton(menu, "GARAGE", "MOTOCARD · GEAR · VEHICLES · TUNING", ShowGarage);
+            garage.name = "ou-hub-garage";
             var opts = HubButton(menu, "OPTIONS", "CONTROLS · AUDIO · VIDEO · CAMERA & HUD · SYSTEM", ShowOptions);
             opts.name = "ou-hub-options";
             var library = OuUi.Button("GAME LIBRARY", "ou-chip", () => ShowLibrary(true), small);
@@ -307,13 +348,18 @@ namespace Reflex.Port.OpenFrontEnd
             string physics = RxCore.RxPhysicsStudio.PendingName;
             var studio = OuUi.Button(string.IsNullOrEmpty(RxCore.RxPhysicsStudio.PendingText) ? "PHYSICS STUDIO" : "PHYSICS: " + physics.ToUpperInvariant(), "ou-chip", () => ShowPhysicsStudio(0), small);
             studio.name = "ou-hub-physics";
+            // B.R.A.A.P. (OpenShell.Braap.cs): the chip names the roster the races use when it is not the game's own
+            var braap = OuUi.Button(ReflexBraap.UsingDefault ? "B.R.A.A.P." : "AI: " + BrShort(ReflexBraap.Active.name, 14).ToUpperInvariant(), "ou-chip", () => ShowBraap(), small);
+            braap.name = "ou-hub-braap";
             var credits = OuUi.Button("CREDITS", "ou-chip", () => ShowCredits(), small);
             credits.name = "ou-hub-credits";
+            var report = OuUi.Button("REPORT A BUG", "ou-chip", ShowReport, small);   // CREATE REPORT (OPTIONS > SYSTEM > SUPPORT), one press away
+            report.name = "ou-hub-report";
             var quit = OuUi.Button("QUIT", "ou-chip", ConfirmQuit, small);   // asks first (OpenShell.Popups.cs: QuitConfirmationPopup)
             quit.name = "ou-hub-quit";
             var bigRows = new List<VisualElement>(menu.Children().Where(c => c.userData is OuNavItem));
             OuWidgets.LinkColumn(bigRows);
-            var chips = new[] { library, studio, credits, quit };
+            var chips = new[] { library, studio, braap, credits, report, quit };
             OuWidgets.LinkRow(chips);
             // the last big row down to the chips (the first chip, or the one under it) and every chip back up to it
             ((OuNavItem)opts.userData).down = library;
@@ -431,7 +477,16 @@ namespace Reflex.Port.OpenFrontEnd
         {
             var card = OuUi.Item(OuUi.Div("ou-card-panel ou-garage-card", parent), () => ShowMotocard());
             card.name = "ou-garage-card";
-            PortraitFrame(card, "ou-garage-card-portrait");
+            // the rider's picture, the nation's flag under it (the GARAGE's NATION; none chosen: the picture alone, at its full size)
+            string nation = Reflex.Port.Options.ReflexSettings.Nation;
+            if (nation.Length > 0)
+            {
+                var pic = OuUi.Div("ou-garage-card-pic", card);
+                PortraitFrame(pic, "ou-garage-card-portrait");
+                var flag = OuFlags.Add(pic, nation, "ou-garage-card-flag");
+                if (flag != null) flag.name = "ou-garage-card-flag";
+            }
+            else PortraitFrame(card, "ou-garage-card-portrait");
             var copy = OuUi.Div("ou-garage-card-copy", card);
             OuUi.Text("MOTOCARD", "ou-eyebrow", copy);
             OuUi.Text((ReflexProfile.HasPersona ? ReflexProfile.Persona : "YOUR RIDER").ToUpperInvariant(), "ou-garage-card-name", copy);
@@ -516,8 +571,10 @@ namespace Reflex.Port.OpenFrontEnd
 
         /// OPTIONS: the client's options pages (Reflex.Port.Options.ReflexOptions: CONTROLS .. SYSTEM, with FRONT END and GAME FOLDER on
         /// SYSTEM) over the shell; the shell's input waits while they are up, their sounds are the shell's (Reflex's UI sounds).
-        public void ShowOptions() => ShowOptions(Options.ReflexOptions.Controls);
-        public void ShowOptions(int tab)
+        public void ShowOptions() => ShowOptions(-1);   // (the hub's OPTIONS: the remembered page and row, ReflexOptions.OpenRemembered)
+        /// REPORT A BUG (the hub's chip): the options pages at SYSTEM > SUPPORT, the focus on CREATE REPORT; back to the chip.
+        public void ShowReport() => ShowOptions(Options.ReflexOptions.System, true);
+        public void ShowOptions(int tab, bool report = false)
         {
             if (Options.ReflexOptions.IsOpen) return;
             bool fromHub = Current == Screen.Main;
@@ -525,14 +582,16 @@ namespace Reflex.Port.OpenFrontEnd
             Options.OptUi.Sound = OuSound.Play;
             // the shell's own layer, hints and status step aside (their text must not show through the pages)
             _layer.style.display = DisplayStyle.None; _hints.style.display = DisplayStyle.None; _status.style.display = DisplayStyle.None;
-            Options.ReflexOptions.Open(tab, () =>
+            Action closed = () =>
             {
                 Options.OptUi.Sound = _optSoundBefore;
                 if (!this) return;
                 _layer.style.display = DisplayStyle.Flex; _hints.style.display = DisplayStyle.Flex; _status.style.display = Current == Screen.Loading ? DisplayStyle.None : DisplayStyle.Flex;
                 // back where they were opened (the hub's OPTIONS); GAME FOLDER closes them and opens the library itself
-                if (fromHub && Current == Screen.Main) _nav.Focus(_layer.Q<VisualElement>("ou-hub-options"));
-            });
+                if (fromHub && Current == Screen.Main) _nav.Focus(_layer.Q<VisualElement>(report ? "ou-hub-report" : "ou-hub-options"));
+                WorldOptionsClosed();   // (LOADING COMPOUND changed: the menu world follows, OpenShell.MenuWorld.cs)
+            };
+            if (report) Options.ReflexOptions.OpenReport(closed); else if (tab < 0) Options.ReflexOptions.OpenRemembered(closed); else Options.ReflexOptions.Open(tab, closed);
         }
 
         /// SYSTEM > GAME FOLDER (ReflexOptionsHooks.OpenGameLibrary): GAME LIBRARY, DONE back to OPTIONS > SYSTEM.
@@ -557,13 +616,19 @@ namespace Reflex.Port.OpenFrontEnd
         {
             if (ev == null || setup == null) return;
             var s = setup.Clone(); s.eventKey = ev.key;
+            bool careerEx = _careerExLaunch; _careerExLaunch = false;
+            if (!careerEx) CareerExFlow.Clear();   // (only a championship round's launch rides one: OpenShell.CareerEx.cs)
             if (s.practice) OpenHistory.SaveSetup(s);   // (PRACTICE keeps its own setup; it is not a RECENT race)
-            else OpenHistory.Remember(s);
+            else if (!careerEx) OpenHistory.Remember(s);   // (a championship round is not a RECENT race and keeps the event's own setup)
             s_returnEvent = ev.key; s_returnFreeRide = _freeRide; s_returnPractice = s.practice;
             Clear(Screen.Loading);
             _hints.Clear();
             _sounds?.music?.SetEnable(false);   // InGameLoadingPage:Start: App.SetEnableUIMusic( FALSE )
-            if (OpenSetup.LaunchOverride == null && ShowLoadArena(ev, s)) return;   // the test-ride arena while it loads, then PRESS START (OpenShell.LoadArena.cs)
+            // (DISABLE COMPOUND, OPTIONS > OPEN REFLEX: every launch loads behind the full-screen loading screen, no arena)
+            // (LOADING COMPOUND UNTAMED and the event is the Untamed Loading Compound itself: as DISABLE COMPOUND, OpenLoadArena.SkipsArena)
+            bool skipArena = OpenLoadArena.SkipsArena(ev.ev);
+            if (skipArena) Debug.Log("[LoadArena] " + ev.key + ": the Untamed Loading Compound with LOADING COMPOUND UNTAMED: the loading screen, no compound");
+            if (OpenSetup.LaunchOverride == null && !Options.ReflexSettings.DisableCompound && !skipArena && ShowLoadArena(ev, s)) return;   // the test-ride arena while it loads, then PRESS START (OpenShell.LoadArena.cs)
             if (OpenSetup.LaunchOverride == null) OpenLoading.Show(ev, s);
             s.Launch();
         }

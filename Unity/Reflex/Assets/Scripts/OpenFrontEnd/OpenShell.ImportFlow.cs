@@ -69,7 +69,7 @@ namespace Reflex.Port.OpenFrontEnd
             Clear(Screen.Install, "import");
             SetBackground(null);
             _layer.AddToClassList("mxa-dim");
-            var box = OuUi.Div("mxa-panel mxa-install mxa-library ou-importflow", _layer);
+            var box = OuUi.Div("mxa-panel mxa-install mxa-library ou-importflow ou-full", _layer);
             box.name = name;
             OuUi.Text(title, "mxa-screen-title", box);
             if (step > 0)
@@ -572,6 +572,7 @@ namespace Reflex.Port.OpenFrontEnd
             {
                 mounts.Add("/");
                 try { if (Directory.Exists("/Volumes")) foreach (var v in Directory.GetDirectories("/Volumes").OrderBy(x => x)) if (!MacSystemVolumes.Contains(Path.GetFileName(v)) && !ReflexFs.IsLink(v)) mounts.Add(v); } catch (Exception) { }
+                try { if (Application.platform == RuntimePlatform.LinuxPlayer) foreach (var v in InstallFinder.LinuxMounts(new SystemFinderFs(), home)) if (!ReflexFs.IsLink(v)) mounts.Add(v); } catch (Exception) { }
             }
             // TEST: REFLEX_IMPORT_TEST_MOUNTS = "<label>=<folder>;..." adds drives (the showcase has one disk)
             var labels = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -596,39 +597,31 @@ namespace Reflex.Port.OpenFrontEnd
         void ShowImportBrowseDest()
         {
             var st = _imp;
-            ImportPage("ou-import-dest", "PICK A FOLDER FOR THE GAME FILES", 3, out var body, out var buttons);
-            Para("Pick a folder on a drive with at least " + ReflexAssetImport.GB(st.Need + ImportPlan.Margin(st.Need)) + " free. The game files go into an OpenReflex folder inside it. Avoid OneDrive and network folders.", body);
+            Clear(Screen.Install, "import");
+            SetBackground(null);
+            var box = FullPage("ou-import-dest", "PICK A FOLDER FOR THE GAME FILES");
+            FullColumns(box, out var side, out var main);
+            var buttons = OuUi.Div("mxa-install-buttons", box);
+            SideText("Open a folder on a drive with at least " + ReflexAssetImport.GB(st.Need + ImportPlan.Margin(st.Need)) + " free and press USE THIS FOLDER. The game files go into an OpenReflex folder inside it.", side);
+            SideText("Avoid OneDrive and network folders.", side, "mxa-note");
             string dir = Path.GetDirectoryName(st.destination ?? ReflexAssetImport.DefaultDestination);
             while (dir != null && !Directory.Exists(dir)) dir = ReflexPaths.Parent(dir);
             dir = dir ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var field = new TextField { value = dir }; field.name = "ou-import-dest-path"; field.AddToClassList("mxa-path"); body.Add(field);
-            var status = Para("", body, "mxa-install-status");
-            var list = OuUi.Div("ou-import-dest-list", body);
+            OuUi.Text("THE OPEN FOLDER", "mxa-dir-header", side);
+            var status = SideText("", side, "mxa-install-status");
             string Target(string d) => string.Equals(ReflexPaths.LabelOf(d), "OpenReflex", StringComparison.OrdinalIgnoreCase) ? Path.Combine(d, "game files") : Path.Combine(d, "OpenReflex", "game files");
-            void Refresh(string d)
+            BuildFolderPane(main, "ou-import-dest-path", dir, new FolderPane
             {
-                dir = d; field.SetValueWithoutNotify(d); list.Clear();
-                long? free = ReflexFs.Within(3000, () => ReflexAssetImport.FreeBytes(d), out bool slow);
-                bool ok = !slow && ReflexAssetImport.Enough(free, st.Need);
-                status.text = (free != null ? Cap(ReflexAssetImport.PlaceName(d)) + " has " + ReflexAssetImport.GB(free.Value) + " free" : "Free space unknown") + (ok ? "  ·  the game files would go to " + Target(d) : "  ·  not enough room here");
-                status.EnableInClassList("mxa-ok", ok);
-                OuUi.Text("DRIVES & PLACES", "mxa-dir-header", list);
-                foreach (var (path, label) in InstallPlaces(false)) { var pp = path; OuUi.Item(OuUi.Text(label, "mxa-dir", list), () => Refresh(pp)); }
-                OuUi.Text("IN " + ShortPath(d).ToUpperInvariant(), "mxa-dir-header", list);
-                string up = ReflexPaths.Parent(d);
-                if (up != null) OuUi.Item(OuUi.Text("←  ..", "mxa-dir", list), () => Refresh(up));
-                try
+                opened = d =>
                 {
-                    foreach (var sub in Directory.GetDirectories(d).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
-                    {
-                        string name = Path.GetFileName(sub); if (name.StartsWith(".") || ReflexMods.IsJunk(name)) continue;
-                        var s = sub; OuUi.Item(OuUi.Text(name, "mxa-dir", list), () => Refresh(s));
-                    }
-                }
-                catch (Exception e) { OuUi.Text("This folder can't be read: " + e.Message, "mxa-error", list); }
-            }
-            field.isDelayed = true;
-            field.RegisterValueChangedCallback(e => { string t = ResolveTypedFolder(e.newValue, out string why); if (t != null) Refresh(t); else { status.text = why; status.RemoveFromClassList("mxa-ok"); } });
+                    dir = d;
+                    long? free = ReflexFs.Within(3000, () => ReflexAssetImport.FreeBytes(d), out bool slow);
+                    bool ok = !slow && ReflexAssetImport.Enough(free, st.Need);
+                    status.text = (free != null ? Cap(ReflexAssetImport.PlaceName(d)) + " has " + ReflexAssetImport.GB(free.Value) + " free" : "Free space unknown") + (ok ? "  ·  the game files would go to " + Target(d) : "  ·  not enough room here");
+                    status.EnableInClassList("mxa-ok", ok);
+                },
+                error = why => { status.text = why; status.RemoveFromClassList("mxa-ok"); },
+            });
             var use = ImportButton(buttons, "USE THIS FOLDER", "ou-import-dest-use", () =>
             {
                 string target = Target(dir);
@@ -638,7 +631,6 @@ namespace Reflex.Port.OpenFrontEnd
                 ChooseDestination(target);
             }, true);
             ImportButton(buttons, "BACK", "ou-import-back", () => ShowImportSpace(null));
-            Refresh(dir);
             _nav.DefaultItem = () => use;
             _nav.OnCancel = () => { ShowImportSpace(null); return true; };
             Hints((OuUi.KeySubmit, "OPEN / SELECT"), (OuUi.KeyCancel, "BACK"));

@@ -3,7 +3,9 @@
  *
  * The SSE idioms are the bike unit's (bike_math.h: "normalize or NaN", the horizontal sums, the quaternion product with the sign
  * tables 0093a1f0.., the rotation q (v) q*); .data / .bss vectors are read from game memory: 0x009cb4b0 the up axis,
- * 0x00d616a0 / 0x00d61680 two unit axes, 0x009cc37c / 0x009cd9b4 tunables. */
+ * 0x00d616a0 / 0x00d61680 two unit axes, 0x009cc37c / 0x009cd9b4 tunables.
+ * MESH GROUND (port addition, map_scale.h): on an all-mesh world TerrainHeightAt answers with the token heightfield far under the ground,
+ * so a wheel probe takes it only within the ray's reach, and a placement whose probe failed keeps the pose it set before the probe. */
 #include "bike_setup.h"
 #include "bike_math.h"
 #include "loop_util.h"
@@ -118,6 +120,15 @@ static int bs_probe(rx_addr sim, rx_addr S, rx_addr terrain, rx_v4 D, rx_addr re
         } else {
             SU32(S, 0x60 + 4 * k, 0);
         }
+        /* MESH GROUND (port addition): no body under the wheel within the ray, and the heightfield lower than the ray reaches (the token far
+         * under an all-mesh world): no ground (the original would tilt the bike toward it, or lower it by up to 0x009cc37c = 40 ft) */
+        if (rx_ms_mesh_ground() && U32(S, 0x60 + 4 * k) && F32(G, 4) < F32(S + 0x100 + 0x20 * k, 4)) {
+            float d;   /* the first probe: a wheel whose ray starts inside a slope (a four-wheeler placed on the surface leaves its uphill wheels under it on
+                        * a slope over about 5 degrees) takes the mesh surface from up to 4 ft over the ray start, so the placement follows the slope */
+            const float y0 = F32(S + 0xf0 + 0x20 * k, 4), y1 = F32(S + 0x100 + 0x20 * k, 4);
+            if (ret_ray == 0x0043d763 && rx_ms_mesh_ground_deck(F32(G, 0), y0, F32(G, 8), &d) && d >= y1 && d <= y0 + 4.0f) SF32(G, 4, d);
+            else SU32(S, 0x60 + 4 * k, 0);
+        }
         /* Imported riding decks are static triangle meshes, not raycast bodies.
          * Keep both placement probes on the authored route's surface layer. */
         if (fmt_modtrack_racing() && U32(S, 0x60 + 4 * k)) {
@@ -187,6 +198,7 @@ void rx_sim_moto_ground_place(rx_addr sim, rx_addr pos, rx_addr dir, rx_addr out
         loop_tc2(loop_vslot(sim, 8), sim, S + 0xb0, S + 0xc0);          /* vf2: place the simulation */
     }
     const rx_v4 D = v4(0.0f, 20.0f /* 0x935aac */, 0.0f, 0.0f);
+    int placed = 0;
     if (bs_probe(sim, S, terrain, D, 0x0043d763, 0x0043d796)) {
         /* the slope between the two ground points: forward n, up np (the axis less its projection), side np x n */
         const rx_v4 n = bike_normalize(v4_sub(rx_ld4(S + 0xd0), rx_ld4(S + 0xe0)));
@@ -223,7 +235,20 @@ void rx_sim_moto_ground_place(rx_addr sim, rx_addr pos, rx_addr dir, rx_addr out
             rx_st4(out_pos, np2);
             rx_st4(out_fwd, bike_rotate(q, rx_ld4(0x00d61680)));
             rx_st4(out_up, bike_rotate(q, rx_ld4(0x00d616a0)));
+            placed = 1;
         }
+    }
+    /* MESH GROUND (port addition): a probe that found no ground under a wheel: the pose the simulation was given before it (3.5 over the
+     * position, upright or on the first probe's slope; 3.5 over the surface rx_ms_mesh_ground_deck finds there when that is higher: one up
+     * to 4 ft over the position, or the highest ground over it when the position lies under the ground), not the caller's stack leftovers
+     * the original leaves in the out pose */
+    if (!placed && rx_ms_mesh_ground()) {
+        const rx_v4 q = rx_ld4(S + 0xc0);
+        float d;
+        rx_st4(out_pos, rx_ld4(S + 0xb0));
+        if (rx_ms_mesh_ground_deck(F32(out_pos, 0), F32(pos, 4), F32(out_pos, 8), &d) && d + 3.5f > F32(out_pos, 4)) SF32(out_pos, 4, d + 3.5f);
+        rx_st4(out_fwd, bike_rotate(q, rx_ld4(0x00d61680)));
+        rx_st4(out_up, bike_rotate(q, rx_ld4(0x00d616a0)));
     }
     rx_set_sp(sp0);
 }

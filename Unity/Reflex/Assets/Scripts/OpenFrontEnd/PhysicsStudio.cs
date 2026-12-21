@@ -2,7 +2,8 @@
 // studio page (OpenShell.PhysicsStudio.cs).
 //   PhysicsCatalog  the core's catalog (rx_phys_catalog): every registered parameter of the nine vehicle parameter files, each
 //                   component with its default (the file's value), bounds and unit, and the terrain grip / drag tables
-//   PhysicsConfig   a named set of absolute values (vehicle / parameter / component), grip and drag materials and two scope switches;
+//   PhysicsConfig   a named set of absolute values (vehicle / parameter / component), grip and drag materials, the crash values
+//                   (issue 157: wreck threshold sensitivities and the reflex save window, factors of the original's) and two scope switches;
 //                   JSON (format "open-reflex-physics" 1), a share code "ORPHYS1:" + base64url(deflate(the JSON)), the core text
 //   PhysicsLibrary  the player's configs (JSON files in the client's settings folder: ReflexSave.Folder/Physics), the built-in presets,
 //                   the active config (ReflexSave "Physics.Active") and what the next event gets (RxPhysicsStudio.SetPending)
@@ -17,6 +18,7 @@ using System.Text;
 using Reflex.Port.Options;
 using Reflex.Port.RxCore;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace Reflex.Port.OpenFrontEnd
 {
@@ -61,12 +63,18 @@ namespace Reflex.Port.OpenFrontEnd
         }
         public sealed class VehicleClass { public int index; public string id, file, label; public bool live; public readonly List<Param> parms = new List<Param>(); }
         public sealed class Material { public int index; public string label; public float def, min, max; }
+        /// A crash value (the core's W lines, issue 157): a factor of the original's wreck thresholds ("impact", "pitch", "roll", "yaw":
+        /// 2 = a crash at half the load / angle) or of the reflex save's window ("reflex": 0 = off). 1 is the original.
+        public sealed class Crash { public string id, label, desc; public float def, min, max; }
 
         public string Hash = "";
         /// Label / description / unit per raw parameter name (the core's N lines); empty from a core that has none.
         public readonly Dictionary<string, Info> Infos = new Dictionary<string, Info>(StringComparer.Ordinal);
         public readonly List<VehicleClass> Classes = new List<VehicleClass>();
         public readonly List<Material> Grip = new List<Material>(), Drag = new List<Material>();
+        /// Empty from a core without the crash values (the CRASHES pages then say so).
+        public readonly List<Crash> Crashes = new List<Crash>();
+        public Crash CrashOf(string id) => Crashes.FirstOrDefault(k => string.Equals(k.id, id, StringComparison.OrdinalIgnoreCase));
         public int Values;
 
         public static readonly string[] Groups = { "ENGINE & POWER", "GEARING", "BRAKES", "CHASSIS & MASS", "STEERING & LEAN", "SUSPENSION", "TYRES & GRIP", "AIR CONTROL", "RIDER" };
@@ -166,6 +174,9 @@ namespace Reflex.Port.OpenFrontEnd
                     case "G": case "D":
                         if (f.Length >= 6) (f[0] == "G" ? c.Grip : c.Drag).Add(new Material { index = int.Parse(f[1]), label = f[2], def = F(f[3]), min = F(f[4]), max = F(f[5]) });
                         break;
+                    case "W":
+                        if (f.Length >= 7) c.Crashes.Add(new Crash { id = f[1], label = f[2], def = F(f[3]), min = F(f[4]), max = F(f[5]), desc = f[6] });
+                        break;
                 }
             }
             return c;
@@ -211,12 +222,14 @@ namespace Reflex.Port.OpenFrontEnd
         /// cls id | parameter name | component -> the value (absolute; the original's when absent)
         public readonly Dictionary<string, float> values = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<int, float> grip = new Dictionary<int, float>(), drag = new Dictionary<int, float>();
+        /// The crash values that are not the original's (PhysicsCatalog.Crash id -> factor).
+        public readonly Dictionary<string, float> crashes = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         /// Entries an import named that the catalog does not have (another game version); kept out of the core text.
         public int unknown;
 
         public bool IsPreset => id.StartsWith("preset-", StringComparison.Ordinal);
-        public bool IsOriginal => values.Count == 0 && grip.Count == 0 && drag.Count == 0;
-        public int Changes => values.Count + grip.Count + drag.Count;
+        public bool IsOriginal => values.Count == 0 && grip.Count == 0 && drag.Count == 0 && crashes.Count == 0;
+        public int Changes => values.Count + grip.Count + drag.Count + crashes.Count;
 
         public static string Key(string cls, string param, int comp) => cls + "|" + param + "|" + comp.ToString(CultureInfo.InvariantCulture);
 
@@ -226,6 +239,7 @@ namespace Reflex.Port.OpenFrontEnd
             foreach (var kv in values) c.values[kv.Key] = kv.Value;
             foreach (var kv in grip) c.grip[kv.Key] = kv.Value;
             foreach (var kv in drag) c.drag[kv.Key] = kv.Value;
+            foreach (var kv in crashes) c.crashes[kv.Key] = kv.Value;
             return c;
         }
 
@@ -241,6 +255,8 @@ namespace Reflex.Port.OpenFrontEnd
             }
             foreach (var kv in grip.OrderBy(k => k.Key)) sb.Append("g\t").Append(kv.Key).Append('\t').Append(kv.Value.ToString("R", CultureInfo.InvariantCulture)).Append('\n');
             foreach (var kv in drag.OrderBy(k => k.Key)) sb.Append("d\t").Append(kv.Key).Append('\t').Append(kv.Value.ToString("R", CultureInfo.InvariantCulture)).Append('\n');
+            foreach (var kv in crashes.OrderBy(k => k.Key, StringComparer.Ordinal))
+                if (IsFinite(kv.Value)) sb.Append("w\t").Append(kv.Key.ToLowerInvariant()).Append('\t').Append(kv.Value.ToString("R", CultureInfo.InvariantCulture)).Append('\n');
             if (sb.Length == 0) return "";
             if (gripGlobal) sb.Append("o\tgrip_global\t1\n");
             if (allVehicles) sb.Append("o\tall_vehicles\t1\n");
@@ -275,6 +291,9 @@ namespace Reflex.Port.OpenFrontEnd
                 ["grip"] = grip.OrderBy(k => k.Key).Select(kv => (object)new Dictionary<string, object> { ["material"] = kv.Key, ["value"] = (double)kv.Value }).ToList(),
                 ["drag"] = drag.OrderBy(k => k.Key).Select(kv => (object)new Dictionary<string, object> { ["material"] = kv.Key, ["value"] = (double)kv.Value }).ToList(),
             };
+            // (written only when set: a config without crash values reads the same in a client that does not know them)
+            if (crashes.Count > 0)
+                o["crashes"] = crashes.OrderBy(k => k.Key, StringComparer.Ordinal).Select(kv => (object)new Dictionary<string, object> { ["id"] = kv.Key.ToLowerInvariant(), ["value"] = (double)kv.Value }).ToList();
             string json = ReflexSave.Json.Write(o);
             return indent ? json : string.Join("", json.Split('\n').Select(l => l.Trim()));
         }
@@ -313,6 +332,16 @@ namespace Reflex.Port.OpenFrontEnd
                 }
             ReadMaterials(o, "grip", c.grip, cat?.Grip.Count ?? 6, ref c.unknown);
             ReadMaterials(o, "drag", c.drag, cat?.Drag.Count ?? 4, ref c.unknown);
+            if (o.TryGetValue("crashes", out var wo) && wo is List<object> wl)
+                foreach (var e in wl.OfType<Dictionary<string, object>>().Take(64))
+                {
+                    string id = Str(e, "id", "");
+                    if (id.Length == 0 || id.Length > 16 || !(e.TryGetValue("value", out var wv) && wv is double wd) || double.IsNaN(wd) || double.IsInfinity(wd)) { c.unknown++; continue; }
+                    var k = cat?.CrashOf(id);
+                    if (cat != null && k == null) { c.unknown++; continue; }   // this core has no such crash value
+                    float v = k != null ? Mathf.Clamp((float)wd, k.min, k.max) : Mathf.Clamp((float)wd, 0f, 3f);
+                    if (v != (k?.def ?? 1f)) c.crashes[k?.id ?? id.ToLowerInvariant()] = v;
+                }
             return c;
         }
         static void ReadMaterials(Dictionary<string, object> o, string key, Dictionary<int, float> into, int count, ref int unknown)
@@ -400,6 +429,13 @@ namespace Reflex.Port.OpenFrontEnd
                             p => p.group == "TYRES & GRIP" && (p.name.EndsWith("StaticMuSideSlip") || p.name.EndsWith("DynamicMuSideMultiplier")) ? 1.25f : p.group == "TYRES & GRIP" && p.name.EndsWith("StaticMuRoll") ? 1.1f : 1f));
             list.Add(Scaled(cat, "preset-lighterair", "Lighter Air", "Gravity at 80 %: longer, floatier jumps with more time for whips and tricks.",
                             p => p.name == "VehicleSim_Gravity" ? 0.8f : 1f));
+            if (cat.CrashOf("reflex") != null)
+            {
+                var noSave = new PhysicsConfig { id = "preset-noreflexsave", name = "No Second Chances", author = "OPEN REFLEX", paramSet = cat.Hash,
+                                                 description = "No reflex save time: once a wreck starts the rider falls, with no arrows and no stick flick to catch it. Everything else is the original's." };
+                noSave.crashes["reflex"] = 0f;
+                list.Add(noSave);
+            }
             list.Add(Scaled(cat, "preset-snappy", "Snappy Power", "20 % more engine torque across the rev range: harder launches and quicker drives out of turns.",
                             p => p.name == "Engine_TorqueCurve" ? 1.2f : 1f, yOnly: true));
             return list;
@@ -545,6 +581,82 @@ namespace Reflex.Port.OpenFrontEnd
             return row;
         }
 
+        /// (issue 157) The crash value that is REFLEX SAVE: 1 on (the original's), 0 off. A toggle row, not a percent row.
+        public const string SaveId = "save";
+        public const string CrashesNote = "ANY CHANGE ON THIS PAGE: NO LAP OR RUN IS KEPT";
+
+        /// (issue 157) REFLEX SAVE ON / OFF on the CRASHES pages: OFF sets the crash value "save" to 0, ON removes it (the original's).
+        public static VisualElement SaveToggleRow(VisualElement parent, PhysicsCatalog.Crash crash, string name, Func<PhysicsConfig> work, Action changed, out Action refresh)
+        {
+            bool On() => !(work().crashes.TryGetValue(crash.id, out float v) && v < 0.5f);
+            var row = OuUi.Toggle(crash.label, On, v => { if (v) work().crashes.Remove(crash.id); else work().crashes[crash.id] = 0f; changed?.Invoke(); }, parent);
+            row.name = name; row.AddToClassList("ou-ps-toggle");
+            var val = row.Q<Label>(className: "mxa-value");
+            refresh = () => { if (val != null) { val.text = On() ? "ON" : "OFF"; val.EnableInClassList("ou-ps-toggle-changed", !On()); } };
+            refresh();
+            return row;
+        }
+
+        /// (issue 157) A percent row of the hub's CRASHES page and the in-ride panel: label, a bar over min .. max and a number box.
+        /// Left / right and a click on the bar move in steps of 10; the box takes any whole number of min .. max (ENTER or leaving the box
+        /// sets it, ESC puts the old value back; select on the row opens the box). The box is its own dark field (.ou-ps-percent), so the
+        /// number reads on a focused row whatever the theme's fill; a changed value is marked on the box (.ou-ps-percent-changed).
+        /// changed runs after a value the player set; refresh shows the value again (after a reset or a load).
+        public static VisualElement PercentRow(VisualElement parent, string label, string name, int min, int max, int def,
+                                               Func<int> get, Action<int> set, Action changed, out Action refresh)
+        {
+            var row = OuUi.Div("mxa-row", parent); row.name = name;
+            OuUi.Text(label, "mxa-row-label", row);
+            var right = OuUi.Div("mxa-row-value", row);
+            var track = OuUi.Div("mxa-slider", right);
+            var fill = OuUi.Div("mxa-slider-fill", track);
+            var field = new TextField { maxLength = 3 };
+            field.AddToClassList("mxa-path"); field.AddToClassList("ou-ps-percent");
+            right.Add(field);
+            field.RegisterCallback<ClickEvent>(e => e.StopPropagation());   // (a click in the box is the box's: the row's click would take the focus from it)
+            OuUi.Text("%", "ou-ps-percent-unit", right);
+            void Show()
+            {
+                int v = get();
+                fill.style.width = Length.Percent(max > min ? Mathf.Clamp01((v - min) / (float)(max - min)) * 100f : 0f);
+                field.SetValueWithoutNotify(v.ToString(CultureInfo.InvariantCulture));
+                field.EnableInClassList("ou-ps-percent-changed", v != def);
+            }
+            void Set(int v)
+            {
+                v = Mathf.Clamp(v, min, max);
+                if (v != get()) { set(v); changed?.Invoke(); }
+                Show();
+            }
+            void Commit() { if (int.TryParse((field.value ?? "").Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int v)) Set(v); else Show(); }
+            track.pickingMode = PickingMode.Position;
+            track.RegisterCallback<PointerDownEvent>(e =>
+            {
+                float w = track.resolvedStyle.width;
+                if (w > 1) Set(Mathf.RoundToInt((min + Mathf.Clamp01(e.localPosition.x / w) * (max - min)) / 10f) * 10);
+                e.StopPropagation();
+            });
+            field.RegisterValueChangedCallback(e =>
+            {   // whole numbers only
+                string digits = new string((e.newValue ?? "").Where(char.IsDigit).ToArray());
+                if (digits != e.newValue) field.SetValueWithoutNotify(digits);
+            });
+            field.RegisterCallback<FocusOutEvent>(_ => Commit());
+            field.RegisterCallback<KeyDownEvent>(e =>
+            {
+                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) { Commit(); row.Focus(); e.StopPropagation(); }
+                else if (e.keyCode == KeyCode.Escape) { Show(); row.Focus(); e.StopPropagation(); }
+            }, TrickleDown.TrickleDown);
+            OuUi.Item(row, () => { field.Focus(); field.schedule.Execute(() => field.SelectAll()).ExecuteLater(1); }, d =>
+            {
+                int v = get();
+                Set(d > 0 ? v / 10 * 10 + 10 : (v + 9) / 10 * 10 - 10);   // the next multiple of 10 that way
+            });
+            refresh = Show;
+            Show();
+            return row;
+        }
+
         /// The help text of a library entry (author, file, fingerprint, description, what it changes).
         public static string ConfigHelp(PhysicsConfig cfg, PhysicsCatalog cat) =>
             (string.IsNullOrEmpty(cfg.author) ? "" : "BY " + cfg.author.ToUpperInvariant() + "  ·  ") + (cfg.IsPreset ? "BUILT-IN PRESET" : cfg.id + ".json") + "  ·  " + cfg.Fingerprint() +
@@ -556,6 +668,7 @@ namespace Reflex.Port.OpenFrontEnd
             if (c.IsOriginal) return "No changes.";
             var parts = c.values.Keys.Select(k => k.Split('|')).Where(k => k.Length == 3).GroupBy(k => k[0]).Select(g => (cat?.Class(g.Key)?.label ?? g.Key) + " " + g.Count()).ToList();
             if (c.grip.Count + c.drag.Count > 0) parts.Add("TERRAIN " + (c.grip.Count + c.drag.Count));
+            if (c.crashes.Count > 0) parts.Add("CRASHES " + c.crashes.Count);
             return string.Join("  ·  ", parts) + (c.allVehicles ? "  ·  EVERY RIDER" : "") + (c.gripGlobal ? "  ·  GRIP FOR EVERY RIDER" : "");
         }
 

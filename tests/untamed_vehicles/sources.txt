@@ -1,0 +1,7 @@
+# the Untamed machine importer (core/plan/UNTAMED_VEHICLES.md) and what it uses beyond the converter's foundation; repo-relative paths
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedVehicles.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedVehicles.Rig.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedVehicles.Materials.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedVehiclePhysics.cs
+# the deterministic PNG writer the Alive bikes use
+Unity/Reflex/Assets/Scripts/Content/AliveImport/AliveBikeMaps.cs

@@ -118,6 +118,8 @@ namespace Reflex.Port.OriginalWorld
             content = level.Content; propById.Clear(); scrollById.Clear(); movedSet.Clear(); hiddenSet.Clear(); matchedIds.Clear(); matched = 0; lock (gate) { lastCoreProps.Clear(); pending.Clear(); textureCount = 0; }
             foreach (var inst in content.instances)
                 if (inst.transform && Array.IndexOf(PropTypes, inst.entityType) >= 0) propById[inst.entityId] = inst.transform;
+            // an imported level's props drawn by its own scenery (Content/UnleashedBales.cs: MX Unleashed bales on stock tuff blocks)
+            if (level.SceneryRoot) foreach (var ip in level.SceneryRoot.GetComponentsInChildren<ImportedProp>(true)) propById[ip.entityId] = ip.transform;
             scrollList = content.ScrollingInstances();
             foreach (var s in scrollList) { if (!scrollById.TryGetValue(s.entityId, out var l)) scrollById[s.entityId] = l = new List<ReflexLevelContent.ScrollingInstance>(); l.Add(s); }
             sceneProps = propById.Count; scrolling = scrollList.Count; startTime = Time.time;
@@ -208,7 +210,10 @@ namespace Reflex.Port.OriginalWorld
             if (level.Content != content) Begin();
             if (!runtime) runtime = level.runtime ? level.runtime : FindAnyObjectByType<OriginalWorldRuntime>();
             var sim = runtime && runtime.Running ? runtime.SimDriver : null;
-            if (sim != boundSim) { boundSim = sim; wantAll = true; lock (gate) lastCoreProps.Clear(); Interlocked.Exchange(ref queued, 0); }
+            if (sim != boundSim)
+            {
+                boundSim = sim; wantAll = true; lock (gate) lastCoreProps.Clear(); Interlocked.Exchange(ref queued, 0);
+            }
             collectCore ??= w => Collect(w, true);
             collectLegacy ??= w => Collect(w, false);
             if (sim != null && (propsExport || textureExport) && Interlocked.Exchange(ref queued, 1) == 0)
@@ -227,13 +232,8 @@ namespace Reflex.Port.OriginalWorld
             foreach (var kv in drain)
             {
                 if (!propById.TryGetValue(kv.Key, out var t) || !t) continue;
-                var u = kv.Value;
                 if (matchedIds.Add(kv.Key)) matched = matchedIds.Count;
-                ReflexLevelContent.ApplyMatrix(t, u.matrix);
-                if ((u.flags & ReflexPropsNative.FlagMoved) != 0) movedSet.Add(kv.Key); else movedSet.Remove(kv.Key);
-                moved = movedSet.Count;
-                bool hide = (u.flags & ReflexPropsNative.FlagVisible) == 0;
-                SetHidden(t, hide);
+                ApplyUpdate(kv.Key, t, kv.Value);
             }
 
             if (!animateTextures) return;
@@ -268,6 +268,14 @@ namespace Reflex.Port.OriginalWorld
                 double t = Time.time - startTime;
                 foreach (var s in scrollList) SetScroll(s.renderer, new Vector4(ReflexLevelContent.ScrollOffset(s.periodU, t), ReflexLevelContent.ScrollOffset(s.periodV, t), 1, 0));
             }
+        }
+
+        void ApplyUpdate(int id, Transform t, PropUpdate u)
+        {
+            ReflexLevelContent.ApplyMatrix(t, u.matrix);
+            if ((u.flags & ReflexPropsNative.FlagMoved) != 0) movedSet.Add(id); else movedSet.Remove(id);
+            moved = movedSet.Count;
+            SetHidden(t, (u.flags & ReflexPropsNative.FlagVisible) == 0);
         }
 
         void SetScroll(Renderer r, Vector4 v)

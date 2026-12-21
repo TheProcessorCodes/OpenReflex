@@ -23,7 +23,7 @@ namespace Reflex.Port.Practice
         static RxPracticeHud s_current;
         OriginalWorldRuntime rt;
         GameObject host; VisualElement root, panel; Label title, best, banner; HudRows rows;
-        float refreshAt, bannerUntil; float placedTop = -1f;
+        float refreshAt, bannerUntil; float placedTop = -1f; bool bannerLeft;
         Reflex.Port.Hud.ReflexModernHud modern;
 
         /// A banner at the top centre for `seconds` (the last one wins).
@@ -80,6 +80,8 @@ namespace Reflex.Port.Practice
             if (hide) return;
             Place();
             banner.style.display = Time.unscaledTime < bannerUntil ? DisplayStyle.Flex : DisplayStyle.None;
+            bool leftHalf = Reflex.Port.RxCore.RxSplitScreen.TwoViews && Reflex.Port.RxCore.RxSplitScreen.SideBySide;   // (SPLIT SCREEN side by side: player 1's banner over the left view)
+            if (leftHalf != bannerLeft) { bannerLeft = leftHalf; banner.style.right = leftHalf ? new StyleLength(Length.Percent(50)) : new StyleLength(0f); }
             if (Time.unscaledTime < refreshAt) return;
             refreshAt = Time.unscaledTime + 0.1f;
             Refresh();
@@ -99,9 +101,10 @@ namespace Reflex.Port.Practice
             var laps = RxPractice.Session;
             var t = RxPractice.Summary();
             float clock = rt ? rt.Race.lap_time : 0f;
-            title.text = "PRACTICE  ·  LAP " + t.lap + "  ·  " + (RxPractice.OutLap ? "OUT LAP" : Clock(clock));   // (w-lb-markers: after a ride back to the marker)
+            title.text = (Reflex.Port.RxCore.RxSplitScreen.TwoViews ? "P1  ·  " : "") + "PRACTICE  ·  LAP " + t.lap + "  ·  " + (RxPractice.OutLap ? "OUT LAP" : Clock(clock));   // (w-lb-markers: after a ride back to the marker)
             var list = new List<HudRow>();
-            for (int i = laps.Length - 1; i >= 0 && list.Count < ListedLaps; i--) list.Add(Row(laps[i], t.best));
+            int listed = Reflex.Port.RxCore.RxSplitScreen.TwoViews && !Reflex.Port.RxCore.RxSplitScreen.SideBySide ? 3 : ListedLaps;   // (SPLIT SCREEN: the list keeps to player 1's top half; side by side player 1 has the whole height)
+            for (int i = laps.Length - 1; i >= 0 && list.Count < listed; i--) list.Add(Row(laps[i], t.best));
             if (list.Count == 0) list.Add(new HudRow { name = "THE FIRST LAP RUNS FROM THE GATE", dim = true });
             rows.Set(list);
             best.text = t.best != null ? "SESSION BEST  " + RxPractice.LapText(t.best.ms) + "  ·  " + t.clean + " CLEAN OF " + t.timed : t.timed > 0 ? "NO CLEAN LAP YET  ·  " + t.timed + " TIMED" : "";

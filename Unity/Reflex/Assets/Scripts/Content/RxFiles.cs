@@ -30,6 +30,9 @@ namespace Reflex.Port.Content
         internal sealed class Archive
         {
             public string file; public IntPtr handle; public uint kind, version; public string meta;
+            /// The file as it was opened (length, last write): a later open of the same unchanged file shares this handle.
+            public long stampLength; public DateTime stampWrite;
+            public bool Closed { get { lock (this) return handle == IntPtr.Zero || retired; } }
             public string[] paths; public long[] sizes;
             /// Entries that are pool references (container version 2: their bytes are the root's Pool/<sha256>, RXARCHIVE.md "Dedupe").
             public bool[] refs;
@@ -59,6 +62,9 @@ namespace Reflex.Port.Content
             public readonly Dictionary<string, (Archive a, int i)> files = new Dictionary<string, (Archive, int)>(StringComparer.Ordinal);
             public readonly Dictionary<string, List<string>> dirs = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         }
+
+        // an importer replacing a library file asks every reader to let go of it first (LibraryFiles.Change): the archive handles go then
+        static RxFiles() { LibraryFiles.Releasing += Release; }
 
         static readonly object gate = new object();
         static readonly Dictionary<string, Overlay> overlays = new Dictionary<string, Overlay>(StringComparer.Ordinal);   // folder (normalized) -> its archives, null: none
@@ -103,6 +109,13 @@ namespace Reflex.Port.Content
             if (close.Count > 0) Log("[RxFiles] released " + close.Count + " archive handle(s) under " + path);
         }
 
+        /// The archive handles open in or under folder (tests: one per archive file, however often the folders were Reset).
+        internal static int OpenArchives(string folder)
+        {
+            string key = Key(Norm(folder));
+            lock (gate) return live.Count(a => !a.Closed && (Key(Norm(a.file)) + "/").StartsWith(key + "/", StringComparison.Ordinal));
+        }
+
         static bool Core()
         {
             if (coreFailed) return false;
@@ -138,13 +151,28 @@ namespace Reflex.Port.Content
                 Archive a = null;
                 if (File.Exists(file) && IsArchive(file) && Core())
                 {
-                    IntPtr h = RxArchiveNative.Open(file);
-                    if (h == IntPtr.Zero) Log("[RxFiles] " + file + ": " + RxArchiveNative.LastError());
-                    else
+                    var info = new FileInfo(file);
+                    // Reset forgets the folders but leaves their handles open (a reader may hold one): the same unchanged file opened again
+                    // shares that handle. Opening it anew each time leaked one descriptor per archive per Reset, and the pack resets after
+                    // every archive it writes: about n^2/2 open files for n archives, past Linux's usual limit of 1024 ("Too many open files"
+                    // while importing a full Reflex library, 1.7.0 on Nobara). A changed file (replaced without Release) gets a new handle.
+                    foreach (var old in live.Where(x => Key(Norm(x.file)) == key).ToList())
                     {
-                        RxArchiveNative.List(h, out var paths, out var sizes, out var refs);
-                        a = new Archive { file = file, handle = h, kind = RxArchiveNative.Kind(h), version = (uint)RxArchiveNative.Version(h), meta = RxArchiveNative.Meta(h), paths = paths, sizes = sizes, refs = refs };
-                        live.Add(a);
+                        if (old.Closed) { live.Remove(old); continue; }
+                        if (a == null && old.stampLength == info.Length && old.stampWrite == info.LastWriteTimeUtc) { a = old; continue; }
+                        live.Remove(old); old.Retire();
+                    }
+                    if (a == null)
+                    {
+                        IntPtr h = RxArchiveNative.Open(file);
+                        if (h == IntPtr.Zero) Log("[RxFiles] " + file + ": " + RxArchiveNative.LastError());
+                        else
+                        {
+                            RxArchiveNative.List(h, out var paths, out var sizes, out var refs);
+                            a = new Archive { file = file, handle = h, kind = RxArchiveNative.Kind(h), version = (uint)RxArchiveNative.Version(h), meta = RxArchiveNative.Meta(h), paths = paths, sizes = sizes, refs = refs,
+                                              stampLength = info.Length, stampWrite = info.LastWriteTimeUtc };
+                            live.Add(a);
+                        }
                     }
                 }
                 opened[key] = a;

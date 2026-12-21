@@ -47,6 +47,14 @@ static class GeicoTest
         var colours = new HashSet<string> { "Black", "Blue", "Red", "Orange", "Green", "Yellow", "White", "Gray" };
         Check(items.All(i => colours.Contains(i.title)), "colour names: " + string.Join(", ", items.Select(i => i.title).Distinct()));
         Check(c.byId.Keys.All(KitPacks.IsKitId) && c.byToken.Count == items.Count, "renumbered ids >= " + KitPacks.IdBase + ", unique tokens");
+        {   // a rescan takes an unchanged pack again (KitPacks.ScanCache) and builds a catalog of it once more: the same line, parents and ids
+            string Ids(KitPacks.Catalog x) => string.Join(";", x.byId.Values.OrderBy(i => i.id).Select(i => i.Token + "=" + i.id + "/" + i.parent + "/" + i.product + "/" + i.lineTitle));
+            string before = Ids(c), lines = string.Join(";", c.lines.Select(kv => kv.Key + "=" + kv.Value));
+            var c2 = KitPacks.Build(new List<KitPack> { pack });
+            Check(Ids(c2) == before && string.Join(";", c2.lines.Select(kv => kv.Key + "=" + kv.Value)) == lines && c2.lines.Count == 1
+                  && c2.byId.Values.All(i => c2.lines.ContainsKey(i.parent)), "built again: the same line, parents and ids");
+            c = KitPacks.Build(new List<KitPack> { pack });
+        }
 
         int hr = 0;
         foreach (var it in items)

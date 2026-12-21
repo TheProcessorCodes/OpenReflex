@@ -108,8 +108,10 @@ void rx_grid_slot_clear_fr(uint32_t index, rx_addr grid, uint32_t ebp, uint32_t 
     SU32(L_sp, -4, ebp); SU32(L, 4, esi); SU32(L, 0, edi);
     SU32(L, -4, index); SU32(L, -8, 0x00882605);
     { const rx_addr sp = rx_sp(); rx_set_sp(L - 8); phys_grid_remove_fr(grid, index, L - 8, L_sp - 4, ebx, index); rx_set_sp(sp); }
-    rx_st4(U32(grid, 0x41c) + 16u * index, rx_ld4(0x00d61670));
-    rx_st4(U32(grid, 0x420) + 16u * index, rx_ld4(0x00d61670));
+    if (index < U32(grid, 0x40c)) {   /* KEYED CAP (phys_coll_grid.h): no box slot past the capacity, nothing to clear (always true under it) */
+        rx_st4(U32(grid, 0x41c) + 16u * index, rx_ld4(0x00d61670));
+        rx_st4(U32(grid, 0x420) + 16u * index, rx_ld4(0x00d61670));
+    }
     ACT_END(L);
 }
 

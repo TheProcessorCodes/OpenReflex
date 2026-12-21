@@ -10,6 +10,8 @@
 #   C  the client packer: a small library (two levels, an Alive one, shared assets) copied into <scratch>, packed by ReflexDataPack with the
 #      loose copies removed, then every original file read back through RxFiles
 # The libraries are only read. Exit 0: RXARCHIVE PASS.
+#   tests/rxarchive/build.sh <scratch dir> packer <core library> <packed library>
+#      C alone (the packer and the archive handle checks: one handle per archive however often RxFiles.Reset runs)
 #   tests/rxarchive/build.sh <scratch dir> packimport <core library> <packed library> <original install>
 #      C and D alone (the packer, the import's pack and publish), with the archive handle checks (RxFiles.Release)
 set -eu
@@ -23,7 +25,7 @@ mkdir -p "$S/bin"
 "$D/dotnet" "$CSC" -nologo -noconfig -nostdlib+ -target:exe -langversion:9 -unsafe+ -nowarn:1701,1702,0618,0649,0169,0414 $(for f in "$REF"/*.dll; do printf -- '-r:%s ' "$f"; done) \
   -r:"$U/Managed/UnityEngine/UnityEngine.CoreModule.dll" -r:"$U/Managed/UnityEngine/UnityEngine.ScriptingModule.dll" -out:"$S/bin/ArchiveTests.dll" \
   "$C/ReflexAssetImport.cs" "$C/ReflexAssetImport.Space.cs" "$C/ImportModScan.cs" "$C/ReflexStockDatabase.cs" "$C/RfxData.cs" "$C/Bxml.cs" "$C/LzxDecoder.cs" \
-  "$C/FresnoBRepair.cs" "$C"/AliveImport/*.cs "$C/RxFiles.cs" "$C/ReflexDataPack.cs" "$O/RxNativeLoader.cs" "$O/RxArchiveNative.cs" \
+  "$C/FresnoBRepair.cs" "$C"/AliveImport/Alive[!M]*.cs "$C/RxFiles.cs" "$C/LibraryFiles.cs" "$C/ReflexDataPack.cs" "$O/RxNativeLoader.cs" "$O/RxArchiveNative.cs" \
   "$C/ReflexPaths.cs" "$C/ReflexDrives.cs" "$C/ReflexMods.cs" "$HERE/Stubs.cs" "$HERE/ArchiveTests.cs"
 cp "$U/Managed/UnityEngine/UnityEngine.CoreModule.dll" "$S/bin/"
 printf '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"%s"}}}\n' "$FW" > "$S/bin/ArchiveTests.runtimeconfig.json"

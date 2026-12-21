@@ -1,5 +1,5 @@
 /* OuTuneRow (Scripts/OpenFrontEnd/OuTuneRow.cs): a tuning row of the garage's VEHICLE TUNING and the race pause's TUNING.
-   The name and the verdict on top, the slider between the setting's two ends (the game's words) below, each end's value under it. */
+   The name, what the setting does in numbers and the verdict on top, the slider between the setting's two ends (the game's words) below, each end's value under it. */
 
 .ou-frontend .mxa-row.ou-tune2-row.ou-tune2 {
     height: auto;
@@ -15,6 +15,13 @@
 .ou-frontend .ou-tune2 .ou-tune2-name { margin: 0; padding: 0; }
 .ou-tune2 .ou-tune2-verdict {
     font-size: 21px; letter-spacing: 1px; color: var(--ou-gold); margin: 0; padding: 0;
+    -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal;
+}
+
+/* what the setting does in the simulation, in numbers (between the name and the verdict) */
+.ou-tune2 .ou-tune2-effect {
+    flex-grow: 1; font-size: 16px; letter-spacing: 1px; color: var(--ou-muted); margin: 0 12px; padding: 0; white-space: nowrap;
+    -unity-text-align: middle-center; overflow: hidden;
     -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal;
 }
 
@@ -51,6 +58,7 @@
 /* the focused row (the gold fill): ink on gold */
 .ou-frontend .mxa-row.ou-tune2:focus .ou-tune2-name { color: rgb(14, 15, 15); }
 .ou-frontend .mxa-row.ou-tune2:focus .ou-tune2-verdict { color: rgb(14, 15, 15); }
+.ou-frontend .mxa-row.ou-tune2:focus .ou-tune2-effect { color: rgba(14, 15, 15, 0.75); }
 .ou-frontend .mxa-row.ou-tune2:focus .ou-tune2-end-name { color: rgba(14, 15, 15, 0.62); }
 .ou-frontend .mxa-row.ou-tune2:focus .ou-tune2-end-value { color: rgba(14, 15, 15, 0.5); }
 .ou-frontend .mxa-row.ou-tune2:focus .ou-tune2-end-on > .ou-tune2-end-name { color: rgb(14, 15, 15); }
@@ -60,3 +68,110 @@
 .ou-frontend .mxa-row.ou-tune2:focus .ou-tune2-fill { background-color: rgb(14, 15, 15); }
 .ou-frontend .mxa-row.ou-tune2:focus .ou-tune2-thumb { background-color: rgb(14, 15, 15); border-color: rgb(246, 246, 244); }
 .ou-frontend .mxa-row.ou-tune2.ou-tune2-locked:focus .ou-tune2-verdict { color: rgba(14, 15, 15, 0.7); }
+
+/* OuTuneSlots (Scripts/OpenFrontEnd/OuTuneSlots.cs): the five tunes under the sliders. Two tabs on top (the five every vehicle shares,
+   the five only the vehicle at hand rides: the set ridden orange like the selected chip, the other grey with muted text, the focused one
+   gold); then five square chips (the track browser's .ou-chip, squared), the selected one orange, the focused one gold, and right of them
+   a muted line saying which five these are; under them the selected tune's name in a text box.
+   Height: the tabs add 46 px in all (40 + 6, the widget's top margin 8 -> 2), so the garage page still shows the TUNE head down to the first
+   slider on opening at 1080 (the list's viewport is 424 px; before the tabs 44 px of it were free). */
+.ou-tslots { flex-shrink: 0; margin-top: 2px; }
+.ou-tslots .ou-tslots-tabs { flex-direction: row; flex-shrink: 0; margin-bottom: 6px; }
+.ou-frontend.mxa-root .ou-chip.ou-tslot-tab {
+    flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-width: 0; height: 40px; padding: 0 12px; margin: 0;
+    border-left-width: 0; border-bottom-width: 5px; border-bottom-color: rgba(204, 95, 41, 0);
+}
+.ou-frontend.mxa-root .ou-chip.ou-tslot-tab.ou-tslot-tab-own { margin-left: 8px; }   /* (USS has no :last-child: the gap is the second tab's) */
+.ou-frontend.mxa-root .ou-chip.ou-tslot-tab > .mxa-button-label {
+    flex-grow: 1; flex-shrink: 1; min-width: 0;   /* (the whole tab's width: the text is cut only when it really does not fit) */
+    font-size: 22px; letter-spacing: 1px; margin: 0; padding: 0; color: var(--ou-muted); -unity-text-align: middle-center;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ou-frontend.mxa-root .ou-chip.ou-tslot-tab.ou-tslot-on { background-color: var(--oc-orange); border-bottom-color: var(--oc-ink); }
+.ou-frontend.mxa-root .ou-chip.ou-tslot-tab.ou-tslot-on > .mxa-button-label { color: var(--oc-ink); text-shadow: 0 0 0 rgba(0, 0, 0, 0); }
+.ou-frontend.mxa-root .ou-chip.ou-tslot-tab:focus { background-color: var(--oc-gold); border-bottom-color: rgba(14, 15, 15, 0); }
+.ou-frontend.mxa-root .ou-chip.ou-tslot-tab.ou-tslot-on:focus { border-bottom-color: var(--oc-ink); }
+.ou-frontend.mxa-root .ou-chip.ou-tslot-tab:focus > .mxa-button-label { color: var(--oc-ink); text-shadow: 0 0 0 rgba(0, 0, 0, 0); }
+.ou-frontend .ou-tslots-chips > .ou-tslots-set {
+    flex-grow: 1; flex-shrink: 1; min-width: 0; max-height: 64px; align-self: center; margin: 0 0 0 8px; padding: 0;
+    font-size: 16px; letter-spacing: 1px; color: var(--ou-muted); white-space: normal; overflow: hidden; -unity-text-align: middle-left;
+    -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal;
+}
+.ou-tslots .ou-tslots-chips { flex-direction: row; flex-shrink: 0; margin-bottom: 8px; }
+.ou-frontend.mxa-root .ou-chip.ou-tslot {
+    width: 64px; height: 64px; padding: 0; margin: 0 8px 0 0; align-items: center; justify-content: center; flex-shrink: 0;
+    border-left-width: 0; border-bottom-width: 5px; border-bottom-color: rgba(204, 95, 41, 0);
+}
+.ou-frontend.mxa-root .ou-chip.ou-tslot > .mxa-button-label { font-size: 32px; letter-spacing: 0; margin: 0; padding: 0; -unity-text-align: middle-center; }
+.ou-frontend.mxa-root .ou-chip.ou-tslot.ou-tslot-on { background-color: var(--oc-orange); border-bottom-color: var(--oc-ink); }
+.ou-frontend.mxa-root .ou-chip.ou-tslot.ou-tslot-on > .mxa-button-label { color: var(--oc-ink); text-shadow: 0 0 0 rgba(0, 0, 0, 0); }
+.ou-frontend.mxa-root .ou-chip.ou-tslot:focus { background-color: var(--oc-gold); border-bottom-color: rgba(14, 15, 15, 0); }
+.ou-frontend.mxa-root .ou-chip.ou-tslot.ou-tslot-on:focus { border-bottom-color: var(--oc-ink); }
+.ou-frontend .mxa-row.ou-tslots-name { flex-direction: row; align-items: center; }
+.ou-frontend .ou-tslots-name .ou-tslots-field { width: auto; flex-grow: 1; flex-shrink: 1; margin-left: 16px; }
+
+/* BIKE TABLE (Scripts/OpenFrontEnd/OpenShell.BikeTable.cs): the button on the right end of VEHICLE TUNING's orange title bar (a dark plate
+   with orange text, gold when focused, centred in the 62 px bar), and its page: a chip
+   per class (the open one orange), then a line per machine: its rank, its name and the six ends of its sliders (the best of a column gold). */
+.ou-frontend.mxa-root .ou-glevel-bar > .ou-chip.ou-btable-open {
+    position: absolute; right: 11px; top: 11px; height: 40px; margin: 0; padding: 0 16px;
+    background-color: rgba(14, 15, 15, 0.88); -unity-background-image-tint-color: rgba(255, 255, 255, 0.05); border-left-width: 0;
+}
+.ou-frontend.mxa-root .ou-glevel-bar > .ou-chip.ou-btable-open > .mxa-button-label { font-size: 22px; letter-spacing: 2px; color: rgb(240, 150, 96); text-shadow: 0 0 0 rgba(0, 0, 0, 0); }
+.ou-frontend.mxa-root .ou-glevel-bar > .ou-chip.ou-btable-open:hover { background-color: rgba(38, 40, 45, 0.95); }
+.ou-frontend.mxa-root .ou-glevel-bar > .ou-chip.ou-btable-open:focus { background-color: var(--oc-gold); translate: 0 0; }
+.ou-frontend.mxa-root .ou-glevel-bar > .ou-chip.ou-btable-open:focus > .mxa-button-label { color: var(--oc-ink); }
+.ou-frontend .ou-btable-screen { position: absolute; left: 0; top: 0; right: 0; bottom: 84px; padding: 40px 96px 14px 96px; background-color: rgba(12, 13, 16, 0.72); }
+.ou-btable-screen Label { margin: 0; padding: 0; white-space: nowrap; -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal; color: var(--ou-text); }
+.ou-btable-screen > .ou-btable-eyebrow { font-size: 20px; letter-spacing: 3px; color: var(--oc-orange-hot); flex-shrink: 0; }
+.ou-btable-screen > .ou-btable-title { font-size: 68px; letter-spacing: 1px; flex-shrink: 0; margin-top: -6px; }
+.ou-btable-screen > .ou-btable-sub { font-size: 18px; letter-spacing: 1px; color: var(--ou-muted); flex-shrink: 0; margin-bottom: 18px; }
+.ou-btable-chips { flex-direction: row; flex-wrap: wrap; align-items: center; flex-shrink: 0; margin-bottom: 10px; }
+.ou-btable-chips > .ou-btable-key { flex-direction: row; align-items: center; height: 44px; margin: 0 12px 8px 0; flex-shrink: 0; }
+.ou-frontend.mxa-root .ou-chip.ou-btable-chip { height: 44px; margin: 0 8px 8px 0; padding: 0 20px; flex-shrink: 0; }
+.ou-frontend.mxa-root .ou-chip.ou-btable-chip.ou-btable-chip-on { background-color: var(--oc-orange); }
+.ou-frontend.mxa-root .ou-chip.ou-btable-chip.ou-btable-chip-on > .mxa-button-label { color: var(--oc-ink); text-shadow: 0 0 0 rgba(0, 0, 0, 0); }
+.ou-frontend.mxa-root .ou-chip.ou-btable-chip:focus { background-color: var(--oc-gold); translate: 0 0; }
+.ou-btable { flex-shrink: 0; margin-bottom: 10px; }
+.ou-btable .ou-btable-rows { flex-shrink: 0; max-height: 280px; }   /* five rows of 52 + 4; more scroll */
+.ou-btable .ou-btable-line { flex-direction: row; align-items: center; flex-shrink: 0; padding: 0 20px 0 14px; border-left-width: 5px; border-left-color: rgba(204, 95, 41, 0); }
+.ou-btable .ou-btable-row { height: 52px; margin-bottom: 4px; background-color: rgba(38, 40, 45, 0.9); }
+.ou-btable .ou-btable-row.ou-btable-mine { border-left-color: var(--oc-orange); }
+.ou-btable .ou-btable-row:hover { background-color: rgba(58, 60, 66, 0.94); }
+.ou-btable .ou-btable-row:focus { background-color: var(--oc-gold); }
+.ou-btable .ou-btable-groups { height: 28px; }
+.ou-btable .ou-btable-head { height: 28px; margin-bottom: 6px; }
+.ou-btable .ou-btable-line > .ou-btable-rank { width: 44px; flex-shrink: 0; font-size: 24px; color: var(--ou-muted); }
+.ou-btable .ou-btable-line > .ou-btable-name { width: 290px; flex-shrink: 0; flex-direction: row; align-items: center; overflow: hidden; }
+.ou-btable .ou-btable-machine { font-size: 26px; }
+.ou-btable .ou-btable-yours { font-size: 13px; letter-spacing: 1px; margin-left: 12px; padding: 2px 7px; color: var(--oc-ink); background-color: var(--oc-orange); border-radius: 3px; }
+/* an orange divider on the left of every column (the groups' underline, upright): a bar and its number read as one */
+.ou-btable .ou-btable-line > .ou-btable-cell { flex-grow: 1; flex-shrink: 1; flex-basis: 0; flex-direction: row; align-items: center; align-self: stretch; margin-left: 14px; padding-left: 14px; border-left-width: 2px; border-left-color: rgba(204, 95, 41, 0.6); -unity-text-align: middle-left; }
+.ou-btable .ou-btable-row:focus > .ou-btable-cell { border-left-color: rgba(14, 15, 15, 0.45); }
+.ou-btable .ou-btable-line > .ou-btable-cell.ou-btable-cell-first { margin-left: 32px; }
+.ou-btable .ou-btable-line > .ou-btable-group { flex-grow: 2; flex-shrink: 1; flex-basis: 14px; margin-left: 32px; font-size: 18px; letter-spacing: 3px; color: var(--oc-orange-hot); border-bottom-width: 2px; border-bottom-color: rgba(204, 95, 41, 0.6); }
+.ou-btable .ou-btable-head > Label { font-size: 16px; letter-spacing: 1px; color: var(--ou-muted); }
+.ou-btable .ou-btable-head .ou-btable-colname { flex-grow: 1; flex-shrink: 1; flex-basis: 0; font-size: 16px; letter-spacing: 1px; color: var(--ou-text); overflow: hidden; }
+.ou-btable .ou-btable-head .ou-btable-pair > Label { font-size: 15px; letter-spacing: 1px; }
+/* "min / max unit": the one the bars show is white, the other one grey */
+.ou-btable .ou-btable-pair { flex-direction: row; align-items: center; justify-content: flex-end; flex-shrink: 0; min-width: 190px; margin-left: 12px; }
+.ou-btable .ou-btable-pair > Label { font-size: 22px; }
+.ou-btable .ou-btable-pair > .ou-btable-off { color: rgba(236, 232, 220, 0.42); }
+.ou-btable .ou-btable-pair > .ou-btable-slash { margin: 0 7px; color: rgba(236, 232, 220, 0.42); }
+.ou-btable .ou-btable-pair > .ou-btable-unit { margin-left: 6px; font-size: 16px; color: var(--ou-muted); }
+.ou-btable .ou-btable-row:focus .ou-btable-pair > .ou-btable-off, .ou-btable .ou-btable-row:focus .ou-btable-pair > .ou-btable-slash, .ou-btable .ou-btable-row:focus .ou-btable-pair > .ou-btable-unit { color: rgba(14, 15, 15, 0.5); }
+.ou-btable .ou-btable-track { flex-grow: 1; flex-shrink: 1; flex-basis: 0; height: 16px; background-color: rgba(255, 255, 255, 0.1); border-radius: 2px; overflow: hidden; }
+.ou-btable .ou-btable-fill { height: 100%; background-color: var(--oc-orange); }
+.ou-btable .ou-btable-value { width: 94px; flex-shrink: 0; font-size: 22px; -unity-text-align: middle-right; }
+.ou-btable .ou-btable-best > .ou-btable-track > .ou-btable-fill { background-color: var(--ou-gold); }
+.ou-btable .ou-btable-row:focus Label { color: rgb(14, 15, 15); }
+.ou-btable .ou-btable-row:focus > .ou-btable-rank { color: rgba(14, 15, 15, 0.6); }
+.ou-btable .ou-btable-row:focus .ou-btable-track { background-color: rgba(14, 15, 15, 0.22); }
+.ou-btable .ou-btable-row:focus .ou-btable-fill { background-color: rgb(14, 15, 15); }
+.ou-btable .ou-btable-row:focus .ou-btable-best > .ou-btable-track > .ou-btable-fill { background-color: rgb(150, 52, 12); }
+.ou-btable .ou-btable-row:focus .ou-btable-yours { color: var(--oc-gold); background-color: rgb(14, 15, 15); }
+.ou-btable-screen > .ou-btable-status { font-size: 22px; letter-spacing: 1px; color: var(--ou-text); flex-shrink: 0; height: 30px; margin-bottom: 14px; }
+.ou-btable-screen > .ou-btable-legend { flex-shrink: 0; padding: 14px 20px; background-color: rgba(12, 13, 16, 0.6); border-left-width: 5px; border-left-color: var(--oc-orange); }
+.ou-btable-legend > .ou-btable-legend-line { flex-direction: row; align-items: flex-start; flex-shrink: 0; margin: 3px 0; }
+.ou-btable-legend .ou-btable-term { width: 190px; flex-shrink: 0; font-size: 21px; letter-spacing: 1px; color: var(--oc-orange-hot); }
+.ou-btable-legend .ou-btable-meaning { flex-grow: 1; flex-shrink: 1; flex-basis: 0; font-size: 21px; white-space: normal; color: var(--ou-text); -unity-font-definition: url("Fonts/Barlow-Medium.ttf"); }

@@ -73,7 +73,7 @@ namespace Reflex.Port.OpenFrontEnd {
   /// A board row (a rider and what they have): navigable, so a controller scrolls the field; rank 0 = no rank shown.
   public VisualElement Row(int rank,string name,bool you,string status=null,string points=null,string time=null){
    if(blank)return null;var row=OcUi.BoardRow(content??body,rank,name,you,status,time,points);rows.Add(row);
-   row.RegisterCallback<FocusInEvent>(_=>content?.ScrollTo(row));
+   row.RegisterCallback<FocusInEvent>(_=>OuUi.ScrollToFocused(content, row));
    return row;
   }
   VisualElement gateGrid;bool lastGate;
@@ -83,7 +83,7 @@ namespace Reflex.Port.OpenFrontEnd {
    // the start gates are tiles in a grid of the content column (a Moto has many; a column of buttons would run off the page)
    if(gate){if(gateGrid==null||gateGrid.parent==null)gateGrid=OuUi.Div("oc-gates",content??body);host=gateGrid;}
    var b=OcUi.Button(label,name,()=>{if(!Rendered(shown)||!armed||committed)return;if(action())committed=true;},host,gate?"oc-gate":label=="LEAVE EVENT"?"oc-btn-quiet":null);
-   b.RegisterCallback<FocusInEvent>(_=>{if(content!=null&&content.contentContainer.Contains(b))content.ScrollTo(b);});   // keyboard / gamepad focus brings the control into view
+   b.RegisterCallback<FocusInEvent>(_=>{if(content!=null&&content.contentContainer.Contains(b))OuUi.ScrollToFocused(content, b);});   // keyboard / gamepad focus brings the control into view
    if(gate&&GateFocus!=null){int at=name.LastIndexOf("-gate-",StringComparison.Ordinal);if(at>=0&&int.TryParse(name.Substring(at+6),out var gi))b.RegisterCallback<FocusInEvent>(_=>GateFocus?.Invoke(gi));}   // the 3D camera follows the focused gate
    if(first==null)first=b;if(last!=null&&!(gate&&lastGate)){((OuNavItem)last.userData).down=b;((OuNavItem)b.userData).up=last;}last=b;lastGate=gate;nav.DefaultItem=()=>first;
    LinkRows();

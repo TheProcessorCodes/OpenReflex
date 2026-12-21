@@ -79,6 +79,17 @@ enum rx_conv { RX_CDECL, RX_STDCALL, RX_THISCALL };
  * to the guarded call; it returns when none runs on this thread) before abort(). */
 extern _Thread_local char rx_stop_note[160];
 extern void (*rx_stop_hook)(void);
+#if !defined(RX_ORACLE) && !defined(RX_NO_STOP_GUARD)
+/* Every abort() of the core's own code (a game file that cannot be read, a state the port does not handle) is a stop too: it goes
+ * through rx_stop_hook first, as the unported stop does, and only reaches the C library's abort() when no guarded call runs on this
+ * thread. The SIGABRT disposition alone does not guard it on Windows: only the first core image of the process swaps it
+ * (api/rx_session.c guard_owns_abort), so an abort() in the other image ended the whole game (a custom track with an unreadable
+ * ForestSystem.forest, started after the menus' test-ride arena had made the first session). RX_NO_STOP_GUARD: a tool that
+ * includes this header without linking rx_mem.c. */
+#include <stdlib.h>
+_Noreturn void rx_stop(void);
+#define abort() rx_stop()
+#endif
 uint32_t rx_call_original(rx_addr fn, enum rx_conv conv, uint32_t ecx, int nargs, const uint32_t* args);
 /* Any convention (LTCG passes arguments in EAX / EDI / ESI / XMM registers): registers in, registers out (EAX ECX EDX EBX ESP EBP
  * ESI EDI as the original's r[0..7]; xmm as 4 floats; x87 st(0) after the call as a float, with its depth). */

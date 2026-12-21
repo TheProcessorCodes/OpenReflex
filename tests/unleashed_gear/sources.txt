@@ -1,0 +1,28 @@
+# tests/unleashed_gear: the MX vs ATV Unleashed rider gear converter (UnleashedGear*.cs) and what it reads with; repo-relative paths,
+# one per line ('#' comments). A list of its own: every file here compiles without Unity and without the track converters.
+# the converter, the texture enhancer's contract and its Unity-free half (the CPU network, the classic fallback)
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnleashedGear.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnleashedGear.Rig.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnleashedGear.Materials.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnGearEnhance.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnGearEnhanceCore.cs
+# ReflexFs.IsLink (the install's symbolic link guard) and the paths it names
+Unity/Reflex/Assets/Scripts/Content/ReflexPaths.cs
+Unity/Reflex/Assets/Scripts/Content/ReflexDrives.cs
+# the Unleashed readers: the .pak archive, the meshes (UnNum: UnSceneryMath, UnValueError: UnTdf), the textures, the .ini files
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnPak.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnDxg.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnSceneryMath.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnTdf.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnDxt.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnIni.cs
+# the JSON value tree and writer (JObj, Json) and the deterministic PNG writer the Alive bikes and gear use
+Unity/Reflex/Assets/Scripts/Content/AliveImport/AliveImportCore.cs
+Unity/Reflex/Assets/Scripts/Content/AliveImport/AliveBikeMaps.cs
+# what those name of the shared number / JSON helpers (UnJson -> UxJson, UxCore)
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnJson.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxJson.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxCore.cs
+# the PS2 / Xbox model and texture readers UnDxg / UnDxt hand MX Unleashed files to
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/MxuPsg.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/MxuPst.cs

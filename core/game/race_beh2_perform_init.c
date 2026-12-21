@@ -33,6 +33,7 @@ RX_FUNCTION(0x0052aa60, rx_behavior_perform_stunt_activate)
  * scene's activity-area records. 00508920 (stack C string; RET 4). */
 #include "race_extern.h"
 #include "crt.h"
+#include "roam_course.h"   /* PORT ADDITION: part I */
 uint32_t rx_roam_activity_type(rx_addr name) {
     for(uint32_t i=0;i<0x3e;i++) if(!crt_stricmp(name,U32(0,0x009cd858+4*i)))return i;
     return 0x3e;
@@ -65,7 +66,9 @@ uint32_t rx_behavior_roam_world_pick_area(rx_addr self) {
     uint32_t count=0;
     for(uint32_t i=0;i<0x18;i++) {
         const rx_addr area=U32(activity,0xff190+4*i);
-        if(area) { const uint32_t type=rx_roam_activity_type(area+0x108); if(type!=current&&type!=6) {SU32(F,4*count,area);count++;} }
+        /* MESH GROUND (port addition, part I, roam_course.c): the original never sends a rider to a Waypoint Race (type 6); a track whose
+         * free ride line carries the waypoint race's course line (bit 0x100 with RX_RC_COURSE) sends riders there to ride it */
+        if(area) { const uint32_t type=rx_roam_activity_type(area+0x108); if(type!=current&&(type!=6||rx_rc_has_course(activity+0x890,0x100))) {SU32(F,4*count,area);count++;} }
     }
     if(count) {
         const rx_addr area=U32(F,4*(race_rand()%count));

@@ -20,6 +20,10 @@ namespace Reflex.Port.Content.AliveImport
         public readonly List<AliveLevelSource> levels = new List<AliveLevelSource>();
         /// The Alive motorcycles found (AliveBikes.Find): the ones that ride as a Reflex bike are importable.
         public readonly List<AliveBikeSource> bikes = new List<AliveBikeSource>();
+        /// The Alive rider gear found (AliveBikes.FindGear): gear models with their pieces (helmets, goggles, suits, boots, neck braces).
+        public readonly List<AliveGearModel> gear = new List<AliveGearModel>();
+        /// The Alive engine sound sets the vehicles use (AliveEngineSounds.Find).
+        public readonly List<AliveEngineSoundSource> engineSounds = new List<AliveEngineSoundSource>();
         public readonly List<Volume> volumes = new List<Volume>();
         public readonly List<string> warnings = new List<string>();
         /// Levels named from the game's own tables found in the sources (the others carry the built-in names).
@@ -126,6 +130,14 @@ namespace Reflex.Port.Content.AliveImport
             try { r.bikes.AddRange(AliveBikes.Find(r, cancel)); }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { r.warnings.Add("Bikes: " + ex.Message); }
+            status?.Invoke("Finding the rider gear");
+            try { r.gear.AddRange(AliveBikes.FindGear(r, cancel)); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { r.warnings.Add("Rider gear: " + ex.Message); }
+            status?.Invoke("Finding the engine sounds");
+            try { r.engineSounds.AddRange(AliveEngineSounds.Find(r, cancel)); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { r.warnings.Add("Engine sounds: " + ex.Message); }
             status?.Invoke("Finding the levels' pictures");
             var art = new Dictionary<string, Dictionary<string, AlivePictureRef>>();
             try { art = Pictures.Index(r.volumes, cancel); }
@@ -460,7 +472,7 @@ namespace Reflex.Port.Content.AliveImport
                     {
                         string p = Full(content, rel), keep = Full(Path.Combine(stage, "previous"), rel);
                         Directory.CreateDirectory(Path.GetDirectoryName(keep));
-                        File.Move(p, keep); setAside.Add(rel);
+                        LibraryFiles.MoveFile(p, keep, rel); setAside.Add(rel);   // (what holds it open lets go first: LibraryFiles)
                     }
                     if (File.Exists(manifestPath)) File.Move(manifestPath, Path.Combine(stage, "previous-manifest.json"));   // (a packed one stays in its archive)
                 }
@@ -484,7 +496,7 @@ namespace Reflex.Port.Content.AliveImport
                 if (packed)
                 {   // the old import's archive: every file of the level is loose now, so its leftovers (files the new conversion doesn't write) must not
                     // stay visible under them; PACK GAME FILES packs the level again
-                    try { RxFiles.Release(packedArchive); File.Delete(packedArchive); RxFiles.Reset(); }
+                    try { LibraryFiles.DeleteFile(packedArchive, ReflexDataPack.TracksDir + "/" + Path.GetFileName(packedArchive)); RxFiles.Reset(); }
                     catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { ReflexAssetImport.DefaultLog?.Invoke("[alive] the old packed copy " + packedArchive + " could not be removed: " + e.Message); }
                 }
                 res.converted = conv.converted.Count; res.pending = conv.pending.Count; res.files = moved.Count; res.bytes = bytes;

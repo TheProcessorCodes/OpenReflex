@@ -68,7 +68,14 @@ namespace Reflex.Port.Content
     /// The game's plate rasteriser (engine-free; levels are A8R8G8B8 texels, D3D row order: row 0 on top).
     public static class ReflexPlateRaster
     {
-        sealed class Img { public int w, h; public float[] p; public Img(int w, int h) { this.w = w; this.h = h; p = new float[w * h * 4]; } }
+        /// The longest jersey name (not the original's: its PC entry takes 8 letters, its riders' P+0x200 holds 15). A name the box
+        /// cannot hold at NameMinScale (about 14 letters) stays centred and runs off the jersey at both ends.
+        public const int MaxName = 25;
+        /// The narrowest the name squeezes (the 128 plate; the 256 one twice it): the original's widest 8-letter name ("WWWWWWWW",
+        /// 0.33) still draws exactly as the original does.
+        const double NameMinScale = 0.30;
+
+        sealed class Img { public int w, h; public float[] p; public Img mask; public Img(int w, int h) { this.w = w; this.h = h; p = new float[w * h * 4]; } }
 
         /// FUN_006d5a80: a string's width in font texels (unscaled).
         static int Measure(byte[] s, ReflexFontPack.Font f)
@@ -119,8 +126,36 @@ namespace Reflex.Port.Content
 
         /// FUN_006d5af0 (pass 1: outline bitmap, rgb lerp to the colour, alpha max) / FUN_006d6000 (pass 2: core bitmap, rgb
         /// lerp, alpha kept). rect: pen x, y, box w, h; clip: x0, y0, x1, y1; flags: &3 0 centre / 2 right, &12 0 centre / 8 bottom.
-        static void Draw(bool pass2, ReflexFontPack pack, int font, Img img, int[] rect, int[] clip, byte[] s, float col, int flags)
+        /// minScale (not the original's; 0: the original): the text squeezes into the box no further than this; past it the text stays
+        /// centred at this scale and runs off both sides, its first and last letters cut at the clip (a jersey name longer than the
+        /// original's 8 letters: MaxName). ink (not the original's: the player's NAME / NUMBER COLOR; null: the original's arithmetic exactly):
+        ///   pass 2 paints ink.a (null: col in all three) or, with ink.b, a gradient from a to b over the text's own drawn box (the outline
+        ///   bitmap's texels, measured by a dry run of the glyph loop first): top to bottom, or left to right when ink.horizontal;
+        ///   ink.noOutline: the border goes. The letter's shape is pass 1's alpha (the outline bitmap: the letter with its border); the core
+        ///   bitmap fills the glyph's whole box but is dark on the border's ring. So pass 1 then draws into a mask of its own (img.mask) and
+        ///   pass 2 writes the smaller of the two as the alpha (the letter inside its ring, its soft edge where the ring was; the mask counts
+        ///   from 0.75 up only, so the border's own soft outer edge past the ring goes too) and the colour
+        ///   outright: nothing of pass 1 is left in the image (the passes' scales differ by a texel at places).
+        static void Draw(bool pass2, ReflexFontPack pack, int font, Img img, int[] rect, int[] clip, byte[] s, float col, int flags, double minScale = 0, PlateInk ink = null)
         {
+            if (!pass2 && ink != null && ink.noOutline) { img.mask = img.mask ?? new Img(img.w, img.h); img = img.mask; }
+            var paint = pass2 ? ink : null;
+            int[] box = null;
+            if (paint != null && paint.a != null && paint.b != null)
+            {
+                box = new[] { int.MaxValue, int.MaxValue, int.MinValue, int.MinValue };
+                Glyphs(false, pack, font, img, rect, clip, s, col, flags, minScale, null, box, true);
+                if (box[0] > box[2]) box = null;   // (nothing drawn)
+            }
+            Glyphs(pass2, pack, font, img, rect, clip, s, col, flags, minScale, paint, box, false);
+        }
+
+        /// Draw's glyph loop. measure: nothing is written, box (x0, y0, x1, y1) grows to every texel the pass would touch.
+        static void Glyphs(bool pass2, ReflexFontPack pack, int font, Img img, int[] rect, int[] clip, byte[] s, float col, int flags, double minScale, PlateInk ink, int[] box, bool measure)
+        {
+            float[] rgb = ink?.a;
+            float colR = rgb != null ? rgb[0] : col, colG = rgb != null ? rgb[1] : col, colB = rgb != null ? rgb[2] : col;
+            bool grad = !measure && box != null, cut = pass2 && ink != null && ink.noOutline;
             var f = pack.fonts[font]; byte[] d = pack.data;
             int W = Measure(s, f), H = f.lineHeight;
             double qy = (double)rect[3] / H;
@@ -130,10 +165,12 @@ namespace Reflex.Port.Content
             double qx = (double)rect[2] / W;
             float sx = (float)qx; double st;   // st: the x87 stack's scale (pass 1 reloads the float, pass 2 keeps the quotient)
             if (pass2 ? 1.0 > qx : 1f > sx) st = pass2 ? qx : sx; else { sx = 1f; st = 1.0; }
+            bool overflow = st < minScale;
+            if (overflow) { sx = (float)minScale; st = sx; }
             int x = rect[0], y = rect[1];
             if ((flags & 3) == 0) x -= (int)(float)(Wf * sx) / 2; else if ((flags & 3) == 2) x -= (int)(float)(Wf * sx);
             if ((flags & 0xc) == 0) y -= (int)((uint)H >> 1); else if ((flags & 0xc) == 8) y -= H;
-            if (x <= clip[0]) x = clip[0];
+            if (!overflow && x <= clip[0]) x = clip[0];   // (overflowing: the pen stays left of the clip, the texels left of it are cut below)
             if (y <= clip[1]) y = clip[1];
             int space = (int)((double)f.space * st);
             for (int i = 0; s[i] != 0; i++)
@@ -160,13 +197,32 @@ namespace Reflex.Port.Content
                     {
                         if (!Sample(d, cx, r, stepx, stepy, g, bitmap, stride, out float v)) continue;
                         int px = x + cx;
-                        if (px < 0 || row < 0 || px >= img.w || row >= img.h) continue;
+                        if (px < 0 || row < 0 || px >= img.w || row >= img.h || overflow && px < clip[0]) continue;
+                        if (measure)
+                        {
+                            if (v > 0f) { if (px < box[0]) box[0] = px; if (row < box[1]) box[1] = row; if (px > box[2]) box[2] = px; if (row > box[3]) box[3] = row; }
+                            continue;
+                        }
                         int o = (row * img.w + px) * 4;
-                        float one = (float)(1f - v), sc = (float)(v * col);
+                        if (grad)
+                        {
+                            float t = ink.horizontal ? (px - box[0]) / (float)Math.Max(1, box[2] - box[0]) : (row - box[1]) / (float)Math.Max(1, box[3] - box[1]);
+                            colR = ink.a[0] + (ink.b[0] - ink.a[0]) * t; colG = ink.a[1] + (ink.b[1] - ink.a[1]) * t; colB = ink.a[2] + (ink.b[2] - ink.a[2]) * t;
+                        }
+                        float one = (float)(1f - v), scR = (float)(v * colR), scG = (float)(v * colG), scB = (float)(v * colB);
                         float pa = img.p[o + 3];
-                        img.p[o] = (float)((float)(one * img.p[o]) + sc);
-                        img.p[o + 1] = (float)((float)(one * img.p[o + 1]) + sc);
-                        img.p[o + 2] = (float)((float)(one * img.p[o + 2]) + sc);
+                        if (cut)
+                        {
+                            float ma = img.mask != null ? (img.mask.p[o + 3] - 0.75f) * 4f : 0f;   // (only the letter's solid inside: the border's own soft outer edge goes)
+                            if (ma > 1f) ma = 1f;
+                            float na = ma < v ? ma : v;
+                            if (na <= 0f) continue;
+                            img.p[o] = colR; img.p[o + 1] = colG; img.p[o + 2] = colB; img.p[o + 3] = pa > na ? pa : na;
+                            continue;
+                        }
+                        img.p[o] = (float)((float)(one * img.p[o]) + scR);
+                        img.p[o + 1] = (float)((float)(one * img.p[o + 1]) + scG);
+                        img.p[o + 2] = (float)((float)(one * img.p[o + 2]) + scB);
                         if (!pass2) img.p[o + 3] = pa > v ? pa : v;
                     }
                     st = sx;
@@ -231,8 +287,10 @@ namespace Reflex.Port.Content
 
         /// FUN_00551110: the rider's name over number plates. Returns (jersey = MXPlayer + 0xb24, chest protector + 0xb28): the
         /// text goes on the jersey when onJersey (else on the chest protector), the other stays clear. invert (the gear's
-        /// InvertTextColors): outline 0.9 / core 0.1, else outline 0.1 / core 0.9.
-        public static (byte[][] jersey, byte[][] chestProtector) Rider(string name, string number, bool onJersey, bool invert, bool hr = false)
+        /// InvertTextColors): outline 0.9 / core 0.1, else outline 0.1 / core 0.9. nameInk / numberInk (not the original's: the player's NAME
+        /// COLOR / NUMBER COLOR; null: the original's grey with its outline): the letters' / digits' core in that colour or gradient, the outline
+        /// as the gear has it, or none (PlateInk.noOutline).
+        public static (byte[][] jersey, byte[][] chestProtector) Rider(string name, string number, bool onJersey, bool invert, bool hr = false, PlateInk nameInk = null, PlateInk numberInk = null)
         {
             var nm = Z(name, 0x1f); var num = Z(number, 31);
             int size = hr ? 256 : 128;
@@ -246,16 +304,17 @@ namespace Reflex.Port.Content
                 numRect = len == 2 ? new[] { 0x40, 0x25, 0x5a, 0x50 } : len == 3 ? new[] { 0x40, 0x25, 0x6e, 0x5a } : new[] { 0x40, 0x25, 0x2d, 0x50 };
             }
             int[] nameClip = { 9, 0, size - 9, size }, numClip = { 0, 0, size - 9, size - 9 };
+            double nameMin = hr ? 2 * NameMinScale : NameMinScale;
             float c1 = invert ? 0.9f : 0.1f, c2 = invert ? 0.1f : 0.9f;
             byte[][] Make(bool text)
             {
                 var img = new Img(size, size);
                 if (text)
                 {
-                    Draw(false, Pack, 1, img, numRect, numClip, num, c1, 4);
-                    Draw(true, Pack, 1, img, numRect, numClip, num, c2, 4);
-                    Draw(false, Pack, 0, img, nameRect, nameClip, nm, c1, 8);
-                    Draw(true, Pack, 0, img, nameRect, nameClip, nm, c2, 8);
+                    Draw(false, Pack, 1, img, numRect, numClip, num, c1, 4, 0, numberInk);
+                    Draw(true, Pack, 1, img, numRect, numClip, num, c2, 4, 0, numberInk);
+                    Draw(false, Pack, 0, img, nameRect, nameClip, nm, c1, 8, nameMin, nameInk);
+                    Draw(true, Pack, 0, img, nameRect, nameClip, nm, c2, 8, nameMin, nameInk);
                 }
                 return Levels(img);
             }
@@ -277,6 +336,60 @@ namespace Reflex.Port.Content
         }
     }
 
+    /// The player's NAME COLOR / NUMBER COLOR (not the original's) as text, the way the client save, the online look, the ghosts and the
+    /// replays carry it ("nameColor" / "numberColor"):
+    ///   ""                the original: the gear's grey core over its outline;
+    ///   "RRGGBB"          the core in one colour;
+    ///   "RRGGBB/RRGGBB"   a gradient over the text from the first colour to the second, top to bottom; "RRGGBB>RRGGBB" left to right;
+    ///   a trailing "~"    no outline (the core alone; "~" by itself: the gear's grey, no outline).
+    public sealed class PlateInk
+    {
+        /// The colours, 0..1 per channel (a null: the gear's grey; b null: no gradient).
+        public float[] a, b;
+        public bool horizontal, noOutline;
+
+        /// The text in its one spelling (upper case, a '#' dropped); "" for anything else (an old or foreign value: the original).
+        public static string Clean(string s)
+        {
+            s = (s ?? "").Trim().Replace("#", "").ToUpperInvariant();
+            bool no = s.EndsWith("~", StringComparison.Ordinal); if (no) s = s.Substring(0, s.Length - 1);
+            string spec;
+            if (s.Length == 0) spec = "";
+            else if (s.Length == 6 && Hex(s)) spec = s;
+            else if (s.Length == 13 && (s[6] == '/' || s[6] == '>') && Hex(s.Substring(0, 6)) && Hex(s.Substring(7))) spec = s;
+            else return "";
+            return spec + (no ? "~" : "");
+        }
+        static bool Hex(string s) { foreach (char c in s) if (!Uri.IsHexDigit(c)) return false; return s.Length == 6; }
+
+        /// The ink of a text (null: the original, "" or anything Clean refuses).
+        public static PlateInk Parse(string s)
+        {
+            s = Clean(s); if (s.Length == 0) return null;
+            var ink = new PlateInk { noOutline = s.EndsWith("~", StringComparison.Ordinal) };
+            if (ink.noOutline) s = s.Substring(0, s.Length - 1);
+            if (s.Length >= 6) ink.a = Rgb(s.Substring(0, 6));
+            if (s.Length == 13) { ink.b = Rgb(s.Substring(7)); ink.horizontal = s[6] == '>'; }
+            return ink;
+        }
+
+        /// The text of an ink: a / b "RRGGBB" or "" (b only with a).
+        public static string Make(string a, string b, bool horizontal, bool noOutline)
+            => Clean((a ?? "") + (!string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b) ? (horizontal ? ">" : "/") + b : "") + (noOutline ? "~" : ""));
+
+        /// The first colour's "RRGGBB" of a text ("" for none), the second's ("" without a gradient).
+        public static string HexA(string s) { s = Clean(s).TrimEnd('~'); return s.Length >= 6 ? s.Substring(0, 6) : ""; }
+        public static string HexB(string s) { s = Clean(s).TrimEnd('~'); return s.Length == 13 ? s.Substring(7) : ""; }
+        public static bool Horizontal(string s) { s = Clean(s); return s.Length >= 13 && s[6] == '>'; }
+        public static bool NoOutline(string s) => Clean(s).EndsWith("~", StringComparison.Ordinal);
+
+        static float[] Rgb(string hex)
+        {
+            int v = Convert.ToInt32(hex, 16);
+            return new[] { ((v >> 16) & 255) / 255f, ((v >> 8) & 255) / 255f, (v & 255) / 255f };
+        }
+    }
+
 #if UNITY_5_3_OR_NEWER
     /// A rider's plate inputs as the running game holds them (read before the simulation thread owns the plugin):
     ///   P+0x200 name (15 chars), P+0x210 number (3); bike colour: the vehicle (G+0x154d8 list, entry+4 == P+0x1b0) def
@@ -291,24 +404,46 @@ namespace Reflex.Port.Content
         /// The player's HIDE NUMBER choices (GARAGE > RIDER > NAME & NUMBER): the bike's plates / the jersey or chest protector without the
         /// number (the jersey name stays). Only the player's own rider carries them (the garage previews, the local race rider); every other
         /// rider keeps the original's plates.
-        public bool hideBikeNumber, hideRiderNumber;
-        public string Key => name + "|" + number + "|" + bikeDark + onJersey + invert + (hideBikeNumber ? "|nobike" : "") + (hideRiderNumber ? "|norider" : "");
+        public bool hideBikeNumber, hideRiderNumber, hideRiderName;   // (hideRiderName: HIDE NAME, the jersey / chest protector without the name: custom gear skins that print their own)
+        /// The player's NAME COLOR / NUMBER COLOR (GARAGE > RIDER > NAME & NUMBER): the jersey / chest protector's name and number as
+        /// PlateInk text (a colour, a gradient, no outline; "": the original's grey). Like the HIDE choices, only the player's own rider carries them (not on a pro's gear); the online
+        /// look, the ghosts and the replays carry them as "nameColor" / "numberColor" (optional: an older game draws the original's grey).
+        public string nameColor = "", numberColor = "";
+        public string Key => name + "|" + number + "|" + bikeDark + onJersey + invert + (hideBikeNumber ? "|nobike" : "") + (hideRiderNumber ? "|norider" : "") + (hideRiderName ? "|noname" : "")
+            + (nameColor.Length > 0 ? "|nc" + nameColor : "") + (numberColor.Length > 0 ? "|uc" + numberColor : "");
         public override string ToString() => $"'{name}' #{number} plate {(bikeDark ? "dark" : "light")} text on {(onJersey ? "jersey" : "chest protector")}{(invert ? " inverted" : "")}"
-            + (hideBikeNumber ? ", bike number hidden" : "") + (hideRiderNumber ? ", gear number hidden" : "");
+            + (hideBikeNumber ? ", bike number hidden" : "") + (hideRiderNumber ? ", gear number hidden" : "") + (hideRiderName ? ", gear name hidden" : "")
+            + (nameColor.Length > 0 ? ", name ink " + nameColor : "") + (numberColor.Length > 0 ? ", number ink " + numberColor : "");
 
         /// The client save's HIDE NUMBER choices (off by default: the original shows the number everywhere).
-        public const string HideBikeKey = "Garage.HideBikeNumber", HideRiderKey = "Garage.HideRiderNumber";
+        public const string HideBikeKey = "Garage.HideBikeNumber", HideRiderKey = "Garage.HideRiderNumber", HideNameKey = "Garage.HideRiderName";
+        public static bool HideNameSetting { get => Reflex.Port.Options.ReflexSave.GetBool(HideNameKey, false); set { Reflex.Port.Options.ReflexSave.SetBool(HideNameKey, value); Reflex.Port.Options.ReflexSave.Save(); } }
         public static bool HideBikeSetting { get => Reflex.Port.Options.ReflexSave.GetBool(HideBikeKey, false); set { Reflex.Port.Options.ReflexSave.SetBool(HideBikeKey, value); Reflex.Port.Options.ReflexSave.Save(); } }
         public static bool HideRiderSetting { get => Reflex.Port.Options.ReflexSave.GetBool(HideRiderKey, false); set { Reflex.Port.Options.ReflexSave.SetBool(HideRiderKey, value); Reflex.Port.Options.ReflexSave.Save(); } }
-        /// The player's own plates: the HIDE NUMBER choices applied (bike: not on a pro's vehicle; gear: not on a pro's gear).
-        public ReflexPlateText Own(bool bike = true, bool rider = true) { hideBikeNumber = bike && HideBikeSetting; hideRiderNumber = rider && HideRiderSetting; return this; }
+        /// The player's own plates: the HIDE NUMBER choices and the NAME / NUMBER COLOR applied (bike: not on a pro's vehicle; gear: not on a pro's gear).
+        public ReflexPlateText Own(bool bike = true, bool rider = true)
+        {
+            hideBikeNumber = bike && HideBikeSetting; hideRiderNumber = rider && HideRiderSetting; hideRiderName = rider && HideNameSetting;
+            nameColor = rider ? NameColorSetting : ""; numberColor = rider ? NumberColorSetting : "";
+            return this;
+        }
+
+        /// The client save's NAME COLOR / NUMBER COLOR (PlateInk text; "" or no key: the original's grey). Set: written within a second (ReflexSave's
+        /// own flush: the picker's sliders step it often); the garage writes the file at once when the picker is left.
+        public const string NameColorKey = "Garage.RiderNameColor", NumberColorKey = "Garage.RiderNumberColor";
+        public static string NameColorSetting { get => PlateInk.Clean(Reflex.Port.Options.ReflexSave.GetString(NameColorKey, "")); set { Reflex.Port.Options.ReflexSave.SetString(NameColorKey, PlateInk.Clean(value)); } }
+        public static string NumberColorSetting { get => PlateInk.Clean(Reflex.Port.Options.ReflexSave.GetString(NumberColorKey, "")); set { Reflex.Port.Options.ReflexSave.SetString(NumberColorKey, PlateInk.Clean(value)); } }
+        /// A look's colours (the online look, a ghost's, a replay's): anything that is not PlateInk text is the original's grey.
+        public ReflexPlateText WithColors(string name, string number) { nameColor = PlateInk.Clean(name); numberColor = PlateInk.Clean(number); return this; }
 
         /// The plate flags as one number (tests): 1 dark bike plate, 2 text on the jersey, 4 inverted,
         /// 8 bike number hidden, 16 gear number hidden. WithFlags reads them back (without the new bits both numbers show).
-        public int Flags => (bikeDark ? 1 : 0) | (onJersey ? 2 : 0) | (invert ? 4 : 0) | (hideBikeNumber ? 8 : 0) | (hideRiderNumber ? 16 : 0);
+        public int Flags => (bikeDark ? 1 : 0) | (onJersey ? 2 : 0) | (invert ? 4 : 0) | (hideBikeNumber ? 8 : 0) | (hideRiderNumber ? 16 : 0) | (hideRiderName ? 32 : 0);   // (32: gear name hidden)
+        /// A copy (a rider drawn with the text elsewhere: ReflexRiderModel.PlateText).
+        public ReflexPlateText Copy() => (ReflexPlateText)MemberwiseClone();
         public ReflexPlateText WithFlags(int flags)
         {
-            bikeDark = (flags & 1) != 0; onJersey = (flags & 2) != 0; invert = (flags & 4) != 0; hideBikeNumber = (flags & 8) != 0; hideRiderNumber = (flags & 16) != 0;
+            bikeDark = (flags & 1) != 0; onJersey = (flags & 2) != 0; invert = (flags & 4) != 0; hideBikeNumber = (flags & 8) != 0; hideRiderNumber = (flags & 16) != 0; hideRiderName = (flags & 32) != 0;
             return this;
         }
 
@@ -330,7 +465,7 @@ namespace Reflex.Port.Content
                 var table = ReflexProfile.Current?.T("PlayerRider");
                 name = table?.Str("Name", 0); number = table?.Str("Number", 0);
             }
-            t.name = Clip(name ?? "RIDER", 15); t.number = Clip(number ?? "998", 3);
+            t.name = Clip(name ?? "RIDER", ReflexPlateRaster.MaxName); t.number = Clip(number ?? "998", 3);
             if (rider == null || rider.plateRider <= 0) t.Own();   // the player's own rider: the HIDE NUMBER choices (a pro's preview keeps his number)
             if (bike != null && bike.vehicleModelId >= 0)
             {   // 0054bec0: dark unless a motocross bike / ATV of the 125cc engine class
@@ -358,6 +493,17 @@ namespace Reflex.Port.Content
             return t;
         }
         static string Clip(string s, int n) => s.Length <= n ? s : s.Substring(0, n);
+
+        /// The player's jersey name in full: the running game keeps 15 characters of it (P+0x200, strncpy 15; the core's plate_name[16]),
+        /// the profile's PlayerRider Name up to ReflexPlateRaster.MaxName. When the game's text is the start of the profile's name (the
+        /// player's own rider, not a pro's), the plates draw the whole name.
+        public ReflexPlateText FullName()
+        {
+            string full = ReflexProfile.Current?.T("PlayerRider")?.Str("Name", 0);
+            if (name != null && name.Length >= 15 && full != null && full.Length > name.Length && full.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+                name = Clip(full.ToUpperInvariant(), ReflexPlateRaster.MaxName);
+            return this;
+        }
         static Dictionary<string, object> Find(string table, string column, int value)
         {
             if (KitPacks.IsKitId(value))
@@ -428,6 +574,7 @@ namespace Reflex.Port.Content
             }
             t.wrapMode = TextureWrapMode.Clamp; t.filterMode = FilterMode.Trilinear;
             t.Apply(false, true);
+            Reflex.Port.Rendering.ReflexTextureFiltering.Register(t);   // TEXTURE FILTERING (ORIGINAL: the state above, then the material's: Bind)
             return t;
         }
 
@@ -439,7 +586,7 @@ namespace Reflex.Port.Content
             try
             {
                 if (bike?.chassis) Bind(bike.chassis, text, true, hr, bike.modPlateDark);
-                if (rider?.root) Bind(rider.root, text, false, hr);
+                if (rider?.root) Bind(rider.root, rider.PlateText(text), false, hr);   // (on "gear" .rxmod pieces: where they carry it, ReflexRiderModel.RxPlateRule)
             }
             catch (Exception e) { Debug.LogWarning("Reflex plates not made: " + e.Message); }
         }
@@ -458,12 +605,23 @@ namespace Reflex.Port.Content
                 else if (isBike) holder.bike = ToTexture(ReflexPlateRaster.Bike(bikeNumber, text.bikeDark, hr), size, "Numbers " + bikeNumber);
                 else
                 {
-                    var (j, cp) = ReflexPlateRaster.Rider(text.name, riderNumber, text.onJersey, text.invert, hr);
+                    var (j, cp) = ReflexPlateRaster.Rider(text.hideRiderName ? "" : text.name, riderNumber, text.onJersey, text.invert, hr, PlateInk.Parse(text.nameColor), PlateInk.Parse(text.numberColor));
                     holder.jersey = ToTexture(j, size, "Rider_NamNum_Plate " + text.name);
                     holder.chestProtector = ToTexture(cp, size, "Rider_CP_NamNum_Plate " + text.name);
                 }
                 holder.key = key;
             }
+            BindMaterials(root, holder);
+        }
+
+        /// A model got further materials (a distance LOD built later: ReflexBikeModel.Lod.cs): the plates it already has, on them too.
+        public static void Rebind(GameObject root)
+        {
+            if (root && root.TryGetComponent<ReflexPlateTextures>(out var holder) && holder.key != null) BindMaterials(root, holder);
+        }
+
+        static void BindMaterials(GameObject root, ReflexPlateTextures holder)
+        {
             foreach (var r in root.GetComponentsInChildren<Renderer>(true))
                 foreach (var m in r.sharedMaterials)
                 {
@@ -477,6 +635,7 @@ namespace Reflex.Port.Content
                     {
                         TextureWrapMode Wrap(int a) => a == 3 ? TextureWrapMode.Clamp : a == 2 ? TextureWrapMode.Mirror : TextureWrapMode.Repeat;
                         t.wrapModeU = Wrap(u); t.wrapModeV = Wrap(v); t.filterMode = mip >= 2 ? FilterMode.Trilinear : FilterMode.Bilinear;
+                        t.anisoLevel = 1; Reflex.Port.Rendering.ReflexTextureFiltering.Register(t);   // (the material's own state, then TEXTURE FILTERING on it)
                     }
                     if (p[0].StartsWith("_Tex", StringComparison.Ordinal)) m.SetTexture(p[0], t);   // Reflex/Vehicle: the plate's sampler (ReflexObjectShading.Build)
                     else if (p[0] == "decal") { m.SetTexture("_DecalMap", t); m.SetFloat("_DecalOn", 1); }

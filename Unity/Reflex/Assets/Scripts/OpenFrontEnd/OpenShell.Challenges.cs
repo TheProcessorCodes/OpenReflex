@@ -38,10 +38,11 @@ namespace Reflex.Port.OpenFrontEnd
         public bool ChallengesOpen => _challenges != null && Current == Screen.Working && _layer.Q("challenges-page") != null;
 
         /// The browser's CHALLENGES chip (FREE RIDE only): the original reaches the page from Race & Ride's Free Ride poster.
-        void BrowserChallengesChip(VisualElement tools)
+        VisualElement BrowserChallengesChip(VisualElement tools)
         {
             var chip = OuUi.Button("CHALLENGES", "ou-chip", () => ShowChallenges(), tools);
             chip.name = "ou-challenges";
+            return chip;
         }
 
         /// Called from Start(): back from a race the page started.

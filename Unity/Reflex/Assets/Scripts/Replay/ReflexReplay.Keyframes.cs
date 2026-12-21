@@ -5,8 +5,10 @@
 //   DELETE  Shift+K / Delete / R3 on a key (the UI's DELETE KEY): the key at the moment shown (within 0.25 s)
 //   CLEAR   the UI's CLEAR: every key
 //   AIM     VIEW flies the keys' own directions; RIDER keeps the keys' path and aims at the followed rider
-// Between keys the eye follows a smooth curve (Catmull-Rom, its tangents scaled by the keys' times: no overshoot on uneven spacing),
-// the direction and the lens ease between the two keys around the moment; before the first key / after the last it holds that key.
+// Between keys the eye, the direction and the lens follow one smooth curve each (Hermite, the tangents central differences in time scaled
+// by the segment: the camera flies through a key without stopping or turning there in a jerk; issue #135 "smoother keyframes": the
+// direction and the lens used to ease in and out of every key, so the pan stopped dead at each one); the first and the last key ease
+// in / out; before the first key / after the last it holds that key.
 // The keys live in the replay's clock: a key that falls off the start of the recording goes with it; a new race clears them.
 using System.Collections.Generic;
 using UnityEngine;
@@ -77,7 +79,7 @@ namespace Reflex.Port.Replay
             keys.RemoveAll(k => k.t < Buffer.StartTime - 0.01f || k.t > Buffer.EndTime + 0.01f);
         }
 
-        /// The keyframed camera at moment t: the eye on the curve, the direction and lens eased between the keys around it.
+        /// The keyframed camera at moment t: the eye, the direction and the lens on their curves through the keys.
         bool KeyframeView(float t, Vector3 subject, out Vector3 eye, out Quaternion rot, out float fov)
         {
             eye = default; rot = Quaternion.identity; fov = 55f;
@@ -90,19 +92,37 @@ namespace Reflex.Port.Replay
                 int i = 0; while (i < n - 2 && keys[i + 1].t < t) i++;
                 CamKey a = keys[i], b = keys[i + 1];
                 float h = Mathf.Max(1e-4f, b.t - a.t), u = Mathf.Clamp01((t - a.t) / h);
-                // the tangents: central differences in time (the end keys: one-sided), times the segment's length
-                Vector3 Tan(int j)
-                {
-                    int lo = Mathf.Max(0, j - 1), hi = Mathf.Min(n - 1, j + 1);
-                    float dt = Mathf.Max(1e-4f, keys[hi].t - keys[lo].t);
-                    return (keys[hi].pos - keys[lo].pos) / dt;
-                }
-                Vector3 m0 = Tan(i) * h, m1 = Tan(i + 1) * h;
                 float u2 = u * u, u3 = u2 * u;
-                eye = (2 * u3 - 3 * u2 + 1) * a.pos + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * b.pos + (u3 - u2) * m1;
-                float s = u * u * (3f - 2f * u);   // the direction and the lens: eased in and out of each key
-                rot = Quaternion.Slerp(a.rot, b.rot, s);
-                fov = Mathf.Lerp(a.fov, b.fov, s);
+                float h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
+                // the tangents: central differences in time, times the segment's length; the end keys: none (the camera eases in and
+                // out of the first and the last key, as a move starts and ends)
+                float Dt(int j) { int lo = Mathf.Max(0, j - 1), hi = Mathf.Min(n - 1, j + 1); return Mathf.Max(1e-4f, keys[hi].t - keys[lo].t); }
+                bool End(int j) => j == 0 || j == n - 1;
+                Vector3 Tan(int j) => End(j) ? Vector3.zero : (keys[j + 1].pos - keys[j - 1].pos) / Dt(j) * h;
+                eye = h00 * a.pos + h10 * Tan(i) + h01 * b.pos + h11 * Tan(i + 1);
+                // the direction: the same curve on the quaternions (each key turned to the side of the one before it: the short way), normalised
+                Quaternion Q0(int j) { int lo = Mathf.Max(0, i - 1); Quaternion q = keys[lo].rot; for (int k = lo + 1; k <= j; k++) { var x = keys[k].rot; if (Quaternion.Dot(q, x) < 0f) x = new Quaternion(-x.x, -x.y, -x.z, -x.w); q = x; } return q; }
+                Vector4 V(Quaternion q) => new Vector4(q.x, q.y, q.z, q.w);
+                // the direction's and the lens' tangents are monotone (Fritsch-Carlson): a key between a turn and a hold (two equal keys) or at
+                // a turn back gets none, and none is steeper than three times either side's slope, so they never swing past a key and back
+                float Mono(float p0, float p1, float p2, float t0, float t1, float t2)
+                {
+                    float d0 = (p1 - p0) / Mathf.Max(1e-4f, t1 - t0), d1 = (p2 - p1) / Mathf.Max(1e-4f, t2 - t1);
+                    if (d0 * d1 <= 0f) return 0f;
+                    float m = (p2 - p0) / Mathf.Max(1e-4f, t2 - t0), lim = 3f * Mathf.Min(Mathf.Abs(d0), Mathf.Abs(d1));
+                    return Mathf.Clamp(m, -lim, lim) * h;
+                }
+                Vector4 TanQ(int j)
+                {
+                    if (End(j)) return Vector4.zero;
+                    Vector4 p0 = V(Q0(j - 1)), p1 = V(Q0(j)), p2 = V(Q0(j + 1));
+                    float t0 = keys[j - 1].t, t1 = keys[j].t, t2 = keys[j + 1].t;
+                    return new Vector4(Mono(p0.x, p1.x, p2.x, t0, t1, t2), Mono(p0.y, p1.y, p2.y, t0, t1, t2), Mono(p0.z, p1.z, p2.z, t0, t1, t2), Mono(p0.w, p1.w, p2.w, t0, t1, t2));
+                }
+                Vector4 r4 = h00 * V(Q0(i)) + h10 * TanQ(i) + h01 * V(Q0(i + 1)) + h11 * TanQ(i + 1);
+                rot = r4.sqrMagnitude > 1e-8f ? new Quaternion(r4.x, r4.y, r4.z, r4.w).normalized : b.rot;
+                float TanF(int j) => End(j) ? 0f : Mono(keys[j - 1].fov, keys[j].fov, keys[j + 1].fov, keys[j - 1].t, keys[j].t, keys[j + 1].t);
+                fov = Mathf.Clamp(h00 * a.fov + h10 * TanF(i) + h01 * b.fov + h11 * TanF(i + 1), 5f, 110f);
             }
             if (KeyAimRider && (subject - eye).sqrMagnitude > 0.01f) rot = Quaternion.LookRotation(subject - eye, Vector3.up);
             return true;

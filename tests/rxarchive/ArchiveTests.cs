@@ -24,6 +24,12 @@ static class ArchiveTests
             AlivePack(args[3]);
             Console.WriteLine(failures == 0 ? "ALIVEPACK PASS" : "ALIVEPACK FAIL (" + failures + ")"); return failures == 0 ? 0 : 1;
         }
+        if (args.Length >= 4 && args[1] == "packer")
+        {   // C alone (the packer and the archive handles): <work> packer <core library> <packed library>
+            RxNativeLoader.Load(args[2]); RxFiles.Log = s => { if (!s.StartsWith("[RxFiles] released")) Console.WriteLine(s); };
+            Packer(args[0], args[3]);
+            Console.WriteLine(failures == 0 ? "PACKER PASS" : "PACKER FAIL (" + failures + ")"); return failures == 0 ? 0 : 1;
+        }
         if (args.Length >= 5 && args[1] == "packimport")
         {   // C and D alone (no loose library needed): <work> packimport <core library> <packed library> <original install>
             RxNativeLoader.Load(args[2]); RxFiles.Log = s => Console.WriteLine(s);
@@ -211,7 +217,15 @@ static class ArchiveTests
     /// the folder moved and read back from its new place.
     static void Handles(string mini, Dictionary<string, string> originals)
     {
-        var stream = RxFiles.OpenRead(Path.Combine(mini, originals.Keys.First(k => k.StartsWith("Assets/", StringComparison.Ordinal))));
+        // one handle per archive however often the folders are forgotten (the pack resets after every archive it writes: a new handle per
+        // Reset ran a full library out of descriptors on Linux, "Too many open files" while importing, 1.7.0)
+        int archives = Directory.GetFiles(mini, "*.rxdata").Length + Directory.GetFiles(Path.Combine(mini, "Tracks"), "*.rxtrack").Length;
+        string anyAsset = Path.Combine(mini, originals.Keys.First(k => k.StartsWith("Assets/", StringComparison.Ordinal)));
+        for (int i = 0; i < 20; i++) { RxFiles.Reset(); RxFiles.ReadAllBytes(anyAsset); }
+        int kept = RxFiles.OpenArchives(mini);
+        if (kept > archives) Fail(kept + " archive handles open for " + archives + " archives after 20 Resets (a new handle per Reset)");
+        else Console.WriteLine($"C  {kept} archive handles open for {archives} archives after 20 Resets and reads");
+        var stream = RxFiles.OpenRead(anyAsset);
         int open = OpenUnder(mini);
         if (open == 0) Fail("no archive handle open under the library after reading it (the check can't see them)");
         RxFiles.Release(mini);
@@ -261,6 +275,7 @@ static class ArchiveTests
     /// Files this process has open in or under a folder (lsof: the path a descriptor has now, so a renamed folder shows its new name).
     static int OpenUnder(string folder)
     {
+        if (OperatingSystem.IsWindows()) return RxFiles.OpenArchives(folder);   // (no lsof: the handles RxFiles keeps)
         var psi = new ProcessStartInfo("lsof", "-n -P -Fn -p " + Environment.ProcessId) { RedirectStandardOutput = true, UseShellExecute = false };
         using var pr = Process.Start(psi);
         string text = pr.StandardOutput.ReadToEnd(); pr.WaitForExit();

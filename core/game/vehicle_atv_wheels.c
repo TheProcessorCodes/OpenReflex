@@ -10,6 +10,7 @@
 #include "world_rider.h"
 #include "phys_terrain.h"
 #include "phys_crt.h"
+#include "map_scale.h"
 uint32_t rx_crt_atexit(uint32_t handler);
 static void atv_water_atexit(void) {
 #ifdef RX_ORACLE
@@ -58,6 +59,8 @@ static void atv_wheel_deformation(rx_addr v,rx_addr S,float dt){
  unsigned water[4];
  for(unsigned i=0;i<4;i++){rx_addr s=U32(v,0x1700);water[i]=atv_on_water(U32(s,object[i]));}
  rx_addr s=U32(v,0x1700);
+ /* PORT ADDITION (map_scale.h, MESH GROUND): on a mesh-ground track a wheel on a collision entity keeps its track contact and stamps nothing */
+ unsigned mesh[4];for(unsigned i=0;i<4;i++){mesh[i]=water[i]&&rx_ms_mesh_ground();if(mesh[i])water[i]=0;}
  for(unsigned i=0;i<4;i++)if(U32(s,contact[i])&&!water[i])SU32(v,0x1594+4*i,1);
  const rx_addr P=S+0x28;
  for(unsigned i=0;i<4;i++){
@@ -68,15 +71,18 @@ static void atv_wheel_deformation(rx_addr v,rx_addr S,float dt){
   SF32(P,0x28,1);SF32(P,0x2c,.5f);SU32(P,0x34,U32(v,0x1584+4*i));SU32(P,0x3c,v+0x1594+4*i);SU32(P,0x40,v+0x15a4+4*i);SU32(P,0x44,i<2);
   SU32(P,8,i<2?v+(i?0x15e0:0x15d0):0);SU32(P,0x10,i<2?S+0x1e0:0);SU32(P,0x18,i<2?v+0x1620+4*i:0);SU32(P,0x1c,i<2?v+0x15f0+4*i:0);SU32(P,0x30,i<2?v+(i?0x160c:0x15f8):0);SU32(P,0x38,i<2?v+0x15b4+4*i:0);
   if(i==0)atv_wheel_parameters(P,S);
+  rx_ms_wheel_on_entity_set((int)mesh[i]);
   WORLD_CALL_SP(12,rx_world_wheel_deform_and_track_marks(P,v,U32(S,0xc),dt));
  }
+ rx_ms_wheel_on_entity_set(0);
  SU32(v,0x15a4,U32(v,0x1594));SU32(v,0x15b0,U32(v,0x15a0));SU32(v,0x15a8,U32(v,0x1598));SU32(v,0x15ac,U32(v,0x159c));
  s=U32(v,0x1700);for(unsigned i=0;i<4;i++)if(!U32(s,contact[i])||water[i])SU32(v,0x1594+4*i,0);
 }
 static void atv_terrain_grip(rx_addr v,rx_addr S){
  const uint32_t obj[]={0x90f0,0x90f4,0x90e8,0x90ec},point[]={0x200,0x1f0,0x210,0x220};float grip[4],layer[4];
  for(unsigned i=0;i<4;i++){
-  if(atv_on_water(U32(U32(v,0x1700),obj[i]))){grip[i]=.5f;layer[i]=0;}
+  /* PORT ADDITION (map_scale.h, MESH GROUND): on a mesh-ground track a wheel on a collision entity reads the zone maps too */
+  if(atv_on_water(U32(U32(v,0x1700),obj[i]))&&!rx_ms_mesh_ground()){grip[i]=.5f;layer[i]=0;}
   else{WORLD_CALL_SP(4,grip[i]=rx_world_terrain_grip(S+point[i],U32(S,0xc),v));rx_v4 x;WORLD_CALL_SP(0,x=rx_world_terrain_layer1_factor(S+point[i],U32(S,0xc)));layer[i]=x.v[0];}
  }
  const float g=phys_mul(phys_add(phys_add(phys_add(grip[1],grip[0]),grip[2]),grip[3]),.25f);

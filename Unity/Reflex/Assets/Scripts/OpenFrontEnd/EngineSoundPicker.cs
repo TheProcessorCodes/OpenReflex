@@ -8,21 +8,26 @@ using UnityEngine.UIElements;
 
 namespace Reflex.Port.OpenFrontEnd
 {
-    // The garage's per-bike ENGINE SOUND choice (w-audio): "ORIGINAL" (the game's own engine events) or any MX Bikes engine pack found
-    // (Content/EngineSoundPacks.cs: the shipped ones and the Mods folders). Persisted per vehicle model in the client save
-    // (save.json "EngineSound.Model.<VehicleModelId>" = the pack id, "" = original); a model without its own choice follows the
-    // OPTIONS > AUDIO > ENGINE SOUNDS default. The race plays the choice for the local rider's bike (OriginalVehicleSound).
+    // The garage's per-bike ENGINE SOUND choice (w-audio): "ORIGINAL" (the game's own engine events), any MX Bikes engine pack found
+    // (Content/EngineSoundPacks.cs: the shipped ones and the Mods folders), any imported MX vs ATV Alive engine set ("ALIVE 450F":
+    // AliveEngineSets) or any imported MX vs ATV Unleashed engine set ("UNLEASHED 250": UnleashedEngineSets). Persisted in the client save per bike mod while one is active on the model ("EngineSound.Mod.<modId>"), else per
+    // vehicle model ("EngineSound.Model.<VehicleModelId>"); the value is the choice id ("" original, "alive:<PROJECT>" an Alive set). An
+    // imported Alive bike without its own choice plays its own Alive set ("BIKE'S OWN · ALIVE 450F", the first entry of its spinner, which
+    // removes the stored choice); any other model without a choice plays ORIGINAL. The race plays the choice for the
+    // local rider's bike (OriginalVehicleSound).
     //
     // A self-contained component so any garage can host it:
     //   EngineSoundPicker.Row(parent, vehicleModelId, label, name)   one controller-navigable spinner row (OuUi.Spinner) for one bike
     //   EngineSoundPicker.Section(parent, bikes)                     a titled section with one row per (model id, title)
-    //   EngineSoundPicker.OptionsRows(panel)                          the OPTIONS > AUDIO > ENGINE SOUNDS rows (ReflexOptionsHooks.AudioExtras)
+    //   EngineSoundPicker.OptionsRows(panel)                          the OPTIONS > AUDIO > ENGINE SOUNDS rows (rescan, packs folder)
     //   EngineSoundPicker.Changed                                     raised after a choice is stored (model id, pack id)
     public static class EngineSoundPicker
     {
         public static event Action<int, string> Changed;
 
         static string Label(string id) => EngineSoundPacks.Title(id);
+        /// The spinner entry "the bike's own Alive set" (not a choice id: stepping onto it clears the stored choice).
+        const string BikesOwn = "(bike's own)";
 
         static void Step(List<string> choices, string current, int d, Action<string> set)
         {
@@ -36,11 +41,19 @@ namespace Reflex.Port.OpenFrontEnd
             var row = OuUi.Spinner(label, () =>
             {
                 string id = EngineSoundPacks.ChoiceFor(vehicleModelId);
-                return Label(id) + (EngineSoundPacks.HasOwnChoice(vehicleModelId) ? "" : " · DEFAULT");
+                if (EngineSoundPacks.IsBikesOwn(vehicleModelId)) return "BIKE'S OWN · " + Label(id);
+                return Label(id);
             }, d =>
             {
-                var choices = EngineSoundPacks.Choices();
-                Step(choices, EngineSoundPacks.ChoiceFor(vehicleModelId), d, id => { EngineSoundPacks.SetChoice(vehicleModelId, id); Changed?.Invoke(vehicleModelId, id); });
+                var choices = EngineSoundPacks.ChoicesFor(vehicleModelId);   // (every choice, on every vehicle)
+                bool own = EngineSoundPacks.OwnAliveSet(vehicleModelId) != null;
+                if (own) choices.Insert(0, BikesOwn);
+                string current = own && !EngineSoundPacks.HasOwnChoice(vehicleModelId) ? BikesOwn : EngineSoundPacks.ChoiceFor(vehicleModelId);
+                Step(choices, current, d, id =>
+                {
+                    if (id == BikesOwn) EngineSoundPacks.ClearChoice(vehicleModelId); else EngineSoundPacks.SetChoice(vehicleModelId, id);
+                    Changed?.Invoke(vehicleModelId, EngineSoundPacks.ChoiceFor(vehicleModelId));
+                });
             }, parent);
             row.name = name ?? "engine-sound-" + vehicleModelId;
             return row;
@@ -52,9 +65,12 @@ namespace Reflex.Port.OpenFrontEnd
             OuTheme.Section(parent, "ENGINE SOUND");
             var seen = new HashSet<int>();
             foreach (var (model, title) in bikes) if (model >= 0 && seen.Add(model)) Row(parent, model, title);
-            int packs = EngineSoundPacks.All.Count;
-            OuUi.Text(packs == 0 ? "No engine sound packs found. Drop MX Bikes engine packs into Mods/EngineSounds."
-                : "ORIGINAL is the game's own engine. " + packs + " MX Bikes engine pack" + (packs == 1 ? "" : "s") + " installed (more go in Mods/EngineSounds).", "mxa-note", parent);
+            int packs = EngineSoundPacks.All.Count, sets = AliveEngineSets.All.Count, unt = UntamedEngineSets.All.Count, unl = UnleashedEngineSets.All.Count;
+            string alive = (sets == 0 ? "" : " " + sets + " MX vs ATV Alive engine" + (sets == 1 ? "" : "s") + " imported.")
+                         + (unt == 0 ? "" : " " + unt + " MX vs ATV Untamed engine" + (unt == 1 ? "" : "s") + " imported.")
+                         + (unl == 0 ? "" : " " + unl + " MX vs ATV Unleashed engine" + (unl == 1 ? "" : "s") + " imported.");
+            OuUi.Text(packs == 0 && sets == 0 && unt == 0 && unl == 0 ? "No engine sound packs found. Drop MX Bikes engine packs into Mods/EngineSounds."
+                : "ORIGINAL is the game's own engine. " + packs + " MX Bikes engine pack" + (packs == 1 ? "" : "s") + " installed (more go in Mods/EngineSounds)." + alive, "mxa-note", parent);
         }
 
         // ---- OPTIONS > AUDIO > ENGINE SOUNDS (the options page's hook; its owner leaves it null) ----
@@ -63,16 +79,17 @@ namespace Reflex.Port.OpenFrontEnd
 
         public static void OptionsRows(VisualElement panel)
         {
-            OptUi.Spinner("DEFAULT ENGINE SOUND", () => Label(EngineSoundPacks.DefaultChoice), d =>
-                Step(EngineSoundPacks.Choices(), EngineSoundPacks.DefaultChoice, d, id => EngineSoundPacks.DefaultChoice = id), panel).name = "engine-sound-default";
-            OptUi.Text("The engine every bike plays unless the garage gives it its own (GARAGE > VEHICLE > ENGINE SOUND). Ours.", "mxa-note", panel);
-            OptUi.Button("RESCAN ENGINE PACKS", "mxa-main-button", () => { EngineSoundPacks.Refresh(); _ = EngineSoundPacks.All; }, panel).name = "engine-sound-rescan";
+            OptUi.Text("Each vehicle's engine sound is picked in GARAGE > VEHICLE > ENGINE SOUND (an imported MX vs ATV Alive bike plays its own Alive engine). Ours.", "mxa-note", panel);
+            OptUi.Button("RESCAN ENGINE PACKS", "mxa-main-button", () => { EngineSoundPacks.Refresh(); AliveEngineSets.Refresh(); UntamedEngineSets.Refresh(); UnleashedEngineSets.Refresh(); _ = EngineSoundPacks.All; _ = AliveEngineSets.All; _ = UntamedEngineSets.All; _ = UnleashedEngineSets.All; }, panel).name = "engine-sound-rescan";
             string user = EngineSoundPacks.UserFolder;
-            OptUi.Text("Drop MX Bikes engine packs (a folder with engine.scl, sfx.cfg and the WAVs) into " + user + " or a Mods/EngineSounds folder next to the game. Ours.", "mxa-note", panel);
-            OptUi.Button("OPEN ENGINE PACKS FOLDER", "mxa-main-button", () =>
+            // (the options pages' link buttons, each with its own help under it: OPEN MUSIC FOLDER's look)
+            OptUi.Button("RESCAN ENGINE PACKS", "mxa-link", () => { EngineSoundPacks.Refresh(); _ = EngineSoundPacks.All; }, panel).name = "engine-sound-rescan";
+            OptUi.Text("Looks again for engine packs you added while the game was running. Ours.", "mxa-note", panel);
+            OptUi.Button("OPEN ENGINE PACKS FOLDER", "mxa-link", () =>
             {
                 try { Directory.CreateDirectory(user); Application.OpenURL(new Uri(user).AbsoluteUri); } catch (Exception e) { Debug.LogWarning("[EngineSounds] " + e.Message); }
             }, panel).name = "engine-sound-folder";
+            OptUi.Text("Opens the folder for MX Bikes engine packs: a folder with engine.scl, sfx.cfg and the WAVs each. A Mods/EngineSounds folder next to the game works too. Ours.", "mxa-note", panel);
         }
     }
 }

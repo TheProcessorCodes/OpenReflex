@@ -26,6 +26,8 @@ namespace Reflex.Port.OpenFrontEnd
         public string modId = ""; public BikeMod mod; public BikeName modName;
         /// A gear / kit pack's piece (w-gearmods, KitPacks): its id is the renumbered one; null: a stock item.
         public KitItem kit;
+        /// A "gear" .rxmod piece (Content/RxGear.cs: the MX vs ATV Alive gear); null: not one.
+        public RxGearPiece rx;
         public GarageItem Clone() => (GarageItem)MemberwiseClone();
         /// Owned or free: can be put on now.
         public bool Available => owned;
@@ -66,6 +68,7 @@ namespace Reflex.Port.OpenFrontEnd
         /// A store product's name (STR_<id> through the install's strings).
         public static string Title(int product, string fallback = "")
         {
+            if (RxGear.IsId(product)) return RxGear.LineTitle(product) ?? RxGear.Piece(product)?.name ?? fallback;   // a "gear" .rxmod line / piece
             if (KitPacks.IsKitId(product))
             {   // a pack's line or piece (KitPacks: the pack's own names)
                 if (KitPacks.Line(product, out var line)) return line.title;
@@ -90,6 +93,21 @@ namespace Reflex.Port.OpenFrontEnd
             }
             int b = FeGarageData.ProductInt(product, "BrandId");
             return b == -1 ? -1 : I(Row("Brand", "BrandId", b), "BrandIconId");
+        }
+
+        /// The icon of the game's brand of this name (a .rxmod kit's "brand" naming one of the game's: Yamaha, FMF; 2026-11-16), else -1.
+        public static int BrandIconNamed(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return -1;
+            name = name.Trim();
+            foreach (var row in FeGarageData.S.Rows("Brand"))
+            {
+                string n = FeTables.S(row, "BrandName");
+                if (string.IsNullOrEmpty(n) || !string.Equals(CleanBrand(n)?.Trim(), name, StringComparison.OrdinalIgnoreCase)) continue;
+                int icon = I(row, "BrandIconId");
+                if (icon >= 0) return icon;
+            }
+            return -1;
         }
 
         /// The brand's own name, when the Brand table names it.
@@ -150,7 +168,7 @@ namespace Reflex.Port.OpenFrontEnd
             return it;
         }
         /// A pack's gear type / part type of an id (the stock tables' for a stock id).
-        static int GearTypeOf(int id) => KitPacks.Item(id) is KitItem k ? k.type : I(Row("RiderGear", "RiderGearId", id), "RiderGearTypeId");
+        static int GearTypeOf(int id) => RxGear.Piece(id) is RxGearPiece rx ? rx.type : KitPacks.Item(id) is KitItem k ? k.type : I(Row("RiderGear", "RiderGearId", id), "RiderGearTypeId");
         static int PartTypeOf(int id) => KitPacks.Item(id) is KitItem k ? k.type : I(Row("VehiclePart", "VehiclePartId", id), "VehiclePartTypeId");
         static int ModelOfVehicle(int playerVehicle) { var pv = Tab("PlayerVehicle"); int row = pv.Find("PlayerVehicleId", playerVehicle); return row < 0 ? -1 : pv.Int("VehicleModelId", row); }
 
@@ -198,6 +216,7 @@ namespace Reflex.Port.OpenFrontEnd
 
         public static int EquippedGear(int type)
         {
+            var rx = RxGear.Chosen(type); if (rx != null) return rx.id;   // a "gear" .rxmod piece the player chose (the MX vs ATV Alive gear)
             var kit = KitPacks.ChosenGear(type); if (kit != null) return kit.id;   // a pack's piece the player chose (the profile keeps its stock one)
             return StockGear(type);
         }
@@ -217,7 +236,8 @@ namespace Reflex.Port.OpenFrontEnd
             var t = Tab("PlayerRiderGear");
             var stock = Enumerable.Range(0, t.rows).Select(i => t.Int("RiderGearId", i)).ToList();
             var kits = KitPacks.ChosenGear();
-            return kits.Count == 0 ? stock : KitPacks.WithGear(stock, kits, GearTypeOf).ToList();
+            var worn = kits.Count == 0 ? stock : KitPacks.WithGear(stock, kits, GearTypeOf).ToList();
+            return RxGear.WithChosen(worn, GearTypeOf);   // (the chosen "gear" .rxmod pieces in place of their type's)
         }
 
         /// Every piece of a gear type that is not hidden, "No ..." first, then by product line and name.
@@ -237,6 +257,11 @@ namespace Reflex.Port.OpenFrontEnd
             {
                 if (k.bike || k.type != type || k.hidden) continue;
                 var it = Make(k); it.equipped = it.id == worn; list.Add(it);
+            }
+            foreach (var px in RxGear.All)   // the "gear" .rxmod pieces of this type (the MX vs ATV Alive gear): owned at once
+            {
+                if (px.type != type) continue;
+                list.Add(new GarageItem { id = px.id, type = type, parent = px.lineId, title = px.name, line = px.line, owned = true, equipped = px.id == worn, rx = px });
             }
             // RiderGearListSort: "No Chest Protector" (product 378) / "No Neckbrace" (1722) first, then by title
             int Hack(GarageItem x) => x.product == 378 || x.product == 1722 ? 0 : 1;
@@ -276,9 +301,10 @@ namespace Reflex.Port.OpenFrontEnd
         public static bool EquipGear(GarageItem item)
         {
             if (item == null || !item.Available) return false;
-            if (item.kit != null) { KitPacks.SetGear(item.type, item.kit); return true; }   // a pack's piece: the client save (the profile keeps its stock piece)
+            if (item.rx != null) { RxGear.Set(item.type, item.rx); return true; }   // a "gear" .rxmod piece: the client save (the profile keeps its stock piece)
+            if (item.kit != null) { KitPacks.SetGear(item.type, item.kit); RxGear.Clear(item.type); return true; }   // a pack's piece: the client save (the profile keeps its stock piece)
             bool ok = StockGear(item.type) == item.id || ReflexProfile.EquipGear(item.id, null).Result;
-            if (ok) KitPacks.ClearGear(item.type);
+            if (ok) { KitPacks.ClearGear(item.type); RxGear.Clear(item.type); }
             return ok;
         }
 
@@ -329,9 +355,20 @@ namespace Reflex.Port.OpenFrontEnd
             return stock;
         }
 
+        /// The wheel set's part type (VehiclePartType FactoryName "Wheels": the rims, black / silver / gold), whose list has CUSTOM first
+        /// (Content/RimColors.cs).
+        public static bool IsRimType(int type)
+        {
+            if (type < 0 || type >= OpenShell.RxSlotBase) return false;   // (a .rxmod bike's own slot: RxParts' colour slots)
+            string f = (FeTables.S(Row("VehiclePartType", "VehiclePartTypeId", type), "FactoryName") ?? "").ToLowerInvariant();
+            if (f.Contains("tire") || f.Contains("tyre")) return false;
+            return f.Contains("wheel") || f.Contains("rim");
+        }
+
         public static List<GarageItem> PartItems(int model, int playerVehicle, int type)
         {
             int worn = EquippedPart(playerVehicle, type);
+            if (IsRimType(type) && RimColors.Has(model)) worn = int.MinValue;   // (CUSTOM is what the rims wear: no stock colour is EQUIPPED; picking one goes back to it)
             var list = new List<GarageItem>();
             foreach (var r in T.Rows("VehicleModelParts"))
             {
@@ -363,16 +400,20 @@ namespace Reflex.Port.OpenFrontEnd
         {
             if (item == null || !item.Available) return false;
             int model = ModelOfVehicle(playerVehicle);
-            if (item.kit != null) { if (model < 0) return false; KitPacks.SetPart(model, item.type, item.kit); return true; }   // a pack's kit: the client save
+            if (item.kit != null) { if (model < 0) return false; KitPacks.SetPart(model, item.type, item.kit); if (IsRimType(item.type)) RimColors.Clear(model); return true; }   // a pack's kit: the client save
             var part = Row("VehiclePart", "VehiclePartId", item.id);
             bool ok = StockPart(playerVehicle, item.type) == item.id || ReflexProfile.EquipPart(playerVehicle, item.id, tuning, I(part, "DefaultTuneAttribute1", 0), I(part, "DefaultTuneAttribute2", 0), null).Result;
             if (ok && model >= 0) KitPacks.ClearPart(model, item.type);
+            if (ok && IsRimType(item.type)) RimColors.Clear(model);   // a stock wheel set: its own colour again (no CUSTOM)
+            if (ok && !string.IsNullOrEmpty(tuning)) SyncTune(playerVehicle);   // (the part brought its own points: the selected tune shares them out)
             return ok;
         }
 
         // ------------------------------------------------------------------------------------------------ vehicles
 
         static readonly int[] TypeSort = { 2, 3, 4, 11, 14, 12, 15 };
+        /// A vehicle type's place in the garage's lists (GarageMyRides' order; an unknown type after them, by id).
+        public static int TypeRank(int type) { int k = Array.IndexOf(TypeSort, type); return k < 0 ? 1000 + type : k; }
         /// One list row of the vehicle page: a model with the player's vehicle of it (-1 when not owned).
         public static List<GarageItem> Vehicles()
         {
@@ -419,7 +460,114 @@ namespace Reflex.Port.OpenFrontEnd
 
         public static string TypeName(int type) => OpenContent.VehicleTypeName(type);
 
-        public static bool SelectVehicle(int playerVehicle) => ReflexProfile.SelectRider(0, -1, playerVehicle).Result;
+        public static bool SelectVehicle(int playerVehicle)
+        {
+            if (!ReflexProfile.SelectRider(0, -1, playerVehicle).Result) return false;
+            SyncTune(playerVehicle);   // (this vehicle rides the selected tune of its five: its own when it has them on, else the shared five)
+            return true;
+        }
+
+        // ------------------------------------------------------------------------------------------------ the selected tune (TuningSlots.cs)
+
+        /// The key of a model's own five tunes (TuningSlots.cs "the key"): "m<VehicleModelId>", or "m<id>:<mod id>" when the model is ridden
+        /// as a bike mod with physics of its own (BikeMods.RxBikeFor: the saved MODEL choice, or the bike a TEST RIDE / an Alive class
+        /// race forces). Null: no model.
+        public static string VehicleKey(int model)
+        {
+            if (model < 0) return null;
+            var b = BikeMods.RxBikeFor(model);
+            string mod = b != null && b.physicsClass >= 0 && b.physicsFile != null ? BikeMods.OwnerOf(b)?.id : null;
+            return string.IsNullOrEmpty(mod) ? "m" + model : "m" + model + ":" + mod;
+        }
+
+        /// A model's label (TuningSlots.MakeLabel): the brand (the mod's brand line for a bike mod with physics of its own) and the engine
+        /// size (VehicleModel.VehicleEngineSizeId -> VehicleEngineSize.FactoryName: MX450f 450, UTV660cc 660; the mod's class "650" / "50CC").
+        public static string VehicleLabel(int model)
+        {
+            var row = Row("VehicleModel", "VehicleModelId", model);
+            if (row == null) return "";
+            int product = FeGarageData.ProductOfAsset(I(row, "StoreAssetId"));
+            string brand = BrandName(product), title = TuningSlots.WithoutLivery(Title(product, ""));
+            int cc = TuningSlots.Displacement(FeTables.S(Row("VehicleEngineSize", "VehicleEngineSizeId", I(row, "VehicleEngineSizeId")), "FactoryName"));
+            var b = BikeMods.RxBikeFor(model);
+            if (b != null && b.physicsClass >= 0 && b.physicsFile != null)
+            {   // another machine on this model: its own names, its own size
+                var named = BikeMods.NameFor(BikeMods.OwnerOf(b), model, title) ?? b.name;
+                if (named != null && named.brand.Length > 0) brand = named.brand;
+                if (named != null && named.model.Length > 0) title = named.model;
+                cc = b.garageClass != null ? TuningSlots.Displacement(b.garageClass) : 0;
+            }
+            return TuningSlots.MakeLabel(brand, title, cc);
+        }
+
+        /// The vehicle at hand of the five tunes is this model (the race pause: the model ridden).
+        public static void UseModel(int model) => TuningSlots.Use(VehicleKey(model), model < 0 ? "" : VehicleLabel(model));
+        /// The vehicle at hand of the five tunes is this player's vehicle (its model).
+        public static void UseVehicle(int playerVehicle) => UseModel(ModelOfVehicle(playerVehicle));
+
+        /// The equipped vehicle's MODEL choice changed (BikeMods.SetChoice): a mod with physics of its own is another vehicle, with its own five
+        /// tunes (VehicleKey), so the equipped vehicle takes the selected tune of the set it rides now. Only when some own five of the model
+        /// are on (TuningSlots.AnyOn): otherwise the old and the new key both ride the shared five, and nothing happens, as before own tunes.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void FollowModelChoice()
+        {
+            BikeMods.Changed -= ModelChoiceChanged; BikeMods.Changed += ModelChoiceChanged;
+        }
+        /// A ride that forced a bike mod (BikeMods.RideModel / RideMod: an ALIVE CLASSES race) ends: the forcing goes, and when the forced
+        /// mod's key and the saved choice's key ride different five (one of them on), the race pause may have put the forced key's tune on the
+        /// vehicle: the vehicle takes the saved choice's tune again. With no own five on, nothing (as before own tunes).
+        public static void EndForcedRide()
+        {
+            int model = BikeMods.RideModel; string during = model >= 0 ? VehicleKey(model) : null;
+            BikeMods.RideModel = -1; BikeMods.RideMod = null;
+            if (during == null) return;
+            try
+            {
+                string now = VehicleKey(model);
+                if (now == during || !TuningSlots.IsOn(during) && !TuningSlots.IsOn(now)) return;
+                int pv = PlayerVehicleOfModel(model);
+                if (pv >= 0) SyncTune(pv);
+            }
+            catch (Exception e) { Debug.LogWarning("[TuningSlots] the tune after a forced ride: " + e.Message); }
+        }
+        static void ModelChoiceChanged(int model, string mod)
+        {
+            try { if (P != null && !Pro && ModelOfVehicle(Equipped) == model && TuningSlots.AnyOn(model)) SyncTune(Equipped); }
+            catch (Exception e) { Debug.LogWarning("[TuningSlots] the tune of the new model choice: " + e.Message); }
+        }
+
+        /// A player's vehicle's eight tuning values and its model's row (false: no tuning row).
+        public static bool Tuning(int playerVehicle, out int[] values, out Dictionary<string, object> modelRow)
+        {
+            values = null; modelRow = null;
+            var tt = Tab("PlayerVehicleTuning"); int row = tt.Find("PlayerVehicleId", playerVehicle); int model = ModelOfVehicle(playerVehicle);
+            if (row < 0 || model < 0) return false;
+            modelRow = Row("VehicleModel", "VehicleModelId", model);
+            if (modelRow == null) return false;
+            values = OuTuneRow.Columns.Select(c => tt.Int(c, row, 0)).ToArray();
+            return true;
+        }
+        public static ReflexGarage.Tuning TuningOf(int[] v) =>
+            new ReflexGarage.Tuning { engine1 = v[0], engine2 = v[1], suspension1 = v[2], suspension2 = v[3], tire1 = v[4], tire2 = v[5], braking = v[6], steering = v[7] };
+
+        /// Puts the selected tune on a player's vehicle where its tuning is another (after the vehicle was chosen, a performance part
+        /// fitted, a tune's chip pressed). False: the profile refused it (the vehicle keeps its tuning).
+        public static bool SyncTune(int playerVehicle)
+        {
+            UseVehicle(playerVehicle);   // (its own five, or the shared five: never another vehicle's)
+            if (!Tuning(playerVehicle, out int[] values, out var modelRow)) return true;
+            var v = TuningSlots.Sync(values, TuningSlots.Bases(modelRow));
+            if (v == null) return true;
+            bool ok = ReflexProfile.SetTuning(playerVehicle, TuningOf(v)).Result;
+            if (!ok) Debug.LogWarning("[TuningSlots] " + TuningSlots.Name(TuningSlots.Active) + " could not be put on vehicle " + playerVehicle + ": " + ReflexProfile.Error);
+            return ok;
+        }
+        /// The tuning a player's vehicle has now becomes the selected tune's (a slider moved, a bike preset brought its own).
+        public static void KeepTune(int playerVehicle)
+        {
+            UseVehicle(playerVehicle);
+            if (Tuning(playerVehicle, out int[] values, out var modelRow)) TuningSlots.Keep(values, TuningSlots.Bases(modelRow));
+        }
 
         // ------------------------------------------------------------------------------------------------ riders
 
@@ -547,7 +695,16 @@ namespace Reflex.Port.OpenFrontEnd
                 int k = ids.FindIndex(x => GearTypeOf(x) == ty);
                 if (k >= 0) ids[k] = gearOverride; else ids.Add(gearOverride);
             }
-            try { return ids.Count == 0 ? null : ReflexVehicleSpecs.Rider(Tables(), ids); }
+            try
+            {
+                var spec = ids.Count == 0 ? null : ReflexVehicleSpecs.Rider(Tables(), ids);
+                // under a "gear" .rxmod suit (an MX vs ATV Alive suit) the rider's head, neck, wrists and gloves are still the player's own
+                // jersey's (the suit took its id's place in the list): RxGear.Body
+                var suit = spec?.parts.FirstOrDefault(p => p.rx != null && p.rx.slot == "jersey");
+                int own = suit != null ? StockGear(3) : -1;
+                if (own >= 0) RxGear.Body(suit, ReflexVehicleSpecs.Rider(Tables(), new[] { own })?.parts.FirstOrDefault(p => p.key == "jersey"));
+                return spec;
+            }
             catch (Exception e) { Debug.LogWarning("[Garage] rider: " + e.Message); return null; }
         }
 
@@ -557,7 +714,9 @@ namespace Reflex.Port.OpenFrontEnd
             var gear = T.Rows("RiderGearSetGear").Where(x => I(x, "RiderGearSetId") == r.gearSet).Select(x => I(x, "RiderGearId")).ToList();
             var rider = RiderWithGear(gear);
             if (rider != null) rider.plateRider = r.rider;   // his own jersey name / number
-            return (BikeWithPart(r.model, parts, -1), rider);
+            var bike = BikeWithPart(r.model, parts, -1);
+            if (bike?.rimColor != null) { bike = bike.Clone(); bike.rimColor = null; }   // (a pro's rims are his own: never the player's CUSTOM colour)
+            return (bike, rider);
         }
 
         // ------------------------------------------------------------------------------------------------ performance

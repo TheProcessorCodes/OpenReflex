@@ -13,6 +13,10 @@ namespace Reflex.Port.Content
         public static string CheckpointError { get; private set; }
         static PlayerProfileMode Mode(bool all) => all ? PlayerProfileMode.Unlocked : PlayerProfileMode.Career;
         static PlayerSnapshotStore PlayerStore(string dir) => new PlayerSnapshotStore(dir);
+        /// The garage mode has a profile on disk (the unlocked one is made by its first switch, as a copy of the career's).
+        public static bool ModeProfileExists(bool all) =>
+            File.Exists(PlayerStore(SaveDirectory).FilePath(Mode(all))) || File.Exists(all ? UnlockedFilePath : CareerFilePath)
+            || !all && File.Exists(Path.Combine(SaveDirectory, "remote", "savegame.bxml"));
         static ProfileData ReadMode(bool all, out PlayerSnapshotLease lease)
         {
             if (PlayerStore(SaveDirectory).TryRead(Mode(all), out lease)) return PlayerProfileSnapshotAdapter.ToView(lease.Document);

@@ -5,6 +5,7 @@
  * Simulation object S (RavenSimulationMotocross, vtable 0093c8a4): +04 simulation type (0 local), +1c the 64-byte input block,
  * +b0 scheduling enabled, +b4 steps this update, +b8 max steps, +bc fixed dt, +c0 lead, +d0 mechanism, +ec body count,
  * +f0 / +100 body 0 position / velocity, +730 / +740 orientation / angular velocity, +5c30 control block. */
+#include "race_stuck_watch.h"  /* rx_rsw_start_hold (PORT ADDITION, START HOLD) */
 #include "tuning_reload_log.h"
 #include "controller_axis_query.h"
 #include "bike_sim.h"
@@ -575,6 +576,16 @@ static rx_addr bike_sim_select_action(rx_addr fn, uint32_t ctrl, int in_eax) {
     return r;
 }
 
+/* PORT ADDITION (race_stuck_watch.c START HOLD, pinelakes-lake-road): while an authored run's countdown holds the grid, both brakes read
+ * 1.0 and every body's ground-plane velocity (body i: S+0x100 + 0xa0 i, x and z; S+0xec bodies) is zeroed at each input step: a bike on a
+ * sloping grid (locked wheels still slid back ~1 ft/s on Pine Lakes' lake road) stays on its spot; the vertical velocity is kept (the
+ * suspension settles) and the throttle is untouched (the riders may rev). Every caller passes the simulation's input block S+0x1c. */
+static void bike_start_hold(rx_addr S) {
+    SF32(S, 0x24, 1.0f); SF32(S, 0x28, 1.0f);
+    const int32_t n = I32(S, 0xec);
+    for (int32_t i = 0; i < n && i < 64; i++) { const rx_addr v = S + 0x100 + 0xa0u * (uint32_t)i; SF32(v, 0, 0.0f); SF32(v, 8, 0.0f); }
+}
+
 /* 004308a0 Simulation_ReadControllerInput (EAX = controller index, EDI = the 64-byte input block): samples the controller's actions
  * into the block (simulation-input.md). Controller -1: nothing. In order: the rider-reflex and steering stick pairs (the action
  * selectors depend on the controller preset), throttle, reverse (0 / 1), stunt modifier (0 / 1), brakes (separate front / rear
@@ -642,6 +653,7 @@ void bike_read_controller_input(uint32_t ctrl, rx_addr blk) {
         }
     }
     if (F32(blk, 0) > 0.0f || F32(blk, 4) > 0.0f) SU32(blk, 0x38, 0);              /* brake hold cleared */
+    if (rx_rsw_start_hold()) bike_start_hold(blk - 0x1c);                          /* PORT ADDITION (race_stuck_watch.c START HOLD) */
 }
 RX_FUNCTION(0x004308a0, bike_read_controller_input)
 
@@ -657,6 +669,7 @@ void bike_set_input_block(rx_addr S, rx_addr block) {
     }
     if (F32(S, 0x1c) > 0.0f) SU32(S, 0x54, 0);
     if (U32(S, 0x54) != 0) { SF32(S, 0x24, 1.0f); SF32(S, 0x28, 1.0f); }
+    if (rx_rsw_start_hold()) bike_start_hold(S);                                   /* PORT ADDITION (race_stuck_watch.c START HOLD) */
     SF32(S, 0x20, F32(S, 0x20) > 0.0f ? 1.0f : 0.0f);
 }
 RX_FUNCTION(0x00433380, bike_set_input_block)

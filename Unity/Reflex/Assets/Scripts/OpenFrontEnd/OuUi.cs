@@ -135,6 +135,13 @@ namespace Reflex.Port.OpenFrontEnd
         /// e is about to take the focus because the pointer passed over it (the navigation does not scroll it into view for that).
         public static void NoteHover(VisualElement e) { s_hoverFocused = e; s_hoverFrame = Time.frameCount; }
 
+        /// A focus is being taken by the mouse passing over an item right now (the item, or one inside it).
+        public static bool HoverFocusing => s_hoverFocused != null && Time.frameCount - s_hoverFrame <= 1;
+
+        /// A screen's "the focused row comes into view": not for a hover. The mouse highlights a row half off the list where it is, and the
+        /// list stays put (it may still be clicked); keys / pad / clicks scroll it in as before.
+        public static void ScrollToFocused(ScrollView sv, VisualElement e) { if (sv != null && e != null && !HoverFocusing) sv.ScrollTo(e); }
+
         static float s_mouseMovedAt = -10f;
         static Vector2 s_navPointer; static float s_navPointerAt = -10f;
 
@@ -218,16 +225,20 @@ namespace Reflex.Port.OpenFrontEnd
             => Spinner(label, () => get() ? on : off, _ => set(!get()), parent);
 
         // the hint bars on screen and what they say, so a key cap follows the device in use (OuDevice.Changed)
-        static readonly List<(WeakReference<VisualElement> bar, (string key, string label)[] hints)> s_bars = new List<(WeakReference<VisualElement>, (string, string)[])>();
+        static readonly List<(WeakReference<VisualElement> bar, (string key, string label)[] hints, Action<VisualElement> drawn)> s_bars = new List<(WeakReference<VisualElement>, (string, string)[], Action<VisualElement>)>();
         static bool s_barsHooked;
 
         /// The key caps + labels of the bottom hint bar ("[Enter] SELECT  [Esc] BACK"). The caps change with the device in use.
-        public static void Hints(VisualElement bar, params (string key, string label)[] hints)
+        public static void Hints(VisualElement bar, params (string key, string label)[] hints) => Hints(bar, null, hints);
+
+        /// The same; drawn(bar) runs after every drawing (the bar is drawn again when the device changes: its items are new elements).
+        public static void Hints(VisualElement bar, Action<VisualElement> drawn, params (string key, string label)[] hints)
         {
             if (bar == null) return;
-            Render(bar, hints);
+            hints = ((string, string)[])hints.Clone();
+            Render(bar, hints); drawn?.Invoke(bar);
             s_bars.RemoveAll(b => !b.bar.TryGetTarget(out var t) || t == bar);
-            s_bars.Add((new WeakReference<VisualElement>(bar), hints));
+            s_bars.Add((new WeakReference<VisualElement>(bar), hints, drawn));
             if (s_barsHooked) return;
             s_barsHooked = true;
             OuDevice.Changed += RefreshHints;
@@ -243,7 +254,27 @@ namespace Reflex.Port.OpenFrontEnd
                 var h = Div("mxa-hint", bar);
                 Text(k, "mxa-key " + (OuGlyphs.CapClass(k) ?? ""), h);
                 Text(label, "mxa-hint-label", h);
+                Clickable(h, key);
             }
+        }
+
+        /// The mouse on a hint: a click presses its key once (OuKeyTap), as if the key were typed, so every screen answers it the way it
+        /// answers the key. A cycle (Q / E, [ ]) goes the one way (the second key) on every click. A hint with its own click (a career
+        /// legend's oc-legend-click) keeps only that one. A press on a hint never takes the focus off the menu's focused item (SELECT acts on it).
+        static void Clickable(VisualElement h, string key)
+        {
+            h.RegisterCallback<PointerDownEvent>(e => h.focusController?.IgnoreEvent(e), TrickleDown.TrickleDown);
+            h.RegisterCallback<MouseDownEvent>(e => h.focusController?.IgnoreEvent(e), TrickleDown.TrickleDown);
+            var k = OuKeyTap.KeysOf(key);
+            if (k == null) return;
+            h.pickingMode = PickingMode.Position;
+            h.AddToClassList("mxa-hint-click");
+            h.RegisterCallback<ClickEvent>(e =>
+            {
+                if (e.button != 0 || h.ClassListContains("oc-legend-click")) return;
+                e.StopPropagation();
+                OuKeyTap.Tap(k);
+            });
         }
 
         /// Every hint bar again with the caps of the device in use (the device changed, or CONTROLLER GLYPHS did).
@@ -252,7 +283,20 @@ namespace Reflex.Port.OpenFrontEnd
             for (int i = s_bars.Count - 1; i >= 0; i--)
             {
                 if (!s_bars[i].bar.TryGetTarget(out var bar) || bar.panel == null) { if (bar == null) s_bars.RemoveAt(i); continue; }
-                Render(bar, s_bars[i].hints);
+                Render(bar, s_bars[i].hints); s_bars[i].drawn?.Invoke(bar);
+            }
+        }
+
+        /// Item i of a hint bar says label now (and keeps saying it when the bar is drawn again).
+        public static void HintLabel(VisualElement bar, int i, string label)
+        {
+            if (bar == null) return;
+            foreach (var b in s_bars)
+            {
+                if (!b.bar.TryGetTarget(out var t) || t != bar || i < 0 || i >= b.hints.Length) continue;
+                b.hints[i].label = label;
+                if (i < bar.childCount && bar[i].Q<Label>(className: "mxa-hint-label") is Label l) l.text = label;
+                return;
             }
         }
 

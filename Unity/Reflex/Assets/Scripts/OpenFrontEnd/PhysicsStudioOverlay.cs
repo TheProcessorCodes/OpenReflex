@@ -163,6 +163,7 @@ namespace Reflex.Port.OpenFrontEnd
                     RxPhysicsNative.ApplyLive(s);
                     RxPhysicsStudio.EventValues = Math.Max(0, n);
                     RxPhysicsStudio.EventActive = n > 0;
+                    if (n > 0 && RxPhysicsStudio.HasCrashes(text)) RxPhysicsStudio.EventCrashes = true;   // (stays for the event: a revert does not make its laps count)
                     RxPhysicsStudio.EventName = n > 0 ? name : "";
                     RxPhysicsStudio.EventRestored = false;
                 }
@@ -186,12 +187,12 @@ namespace Reflex.Port.OpenFrontEnd
             title.style.fontSize = 30;
             _sub = OuUi.Text("", "mxa-note", _panel); _sub.style.whiteSpace = WhiteSpace.Normal;
             var tabRow = OuUi.Div("", _panel); tabRow.style.flexDirection = FlexDirection.Row; tabRow.style.marginTop = 6; tabRow.style.marginBottom = 4; tabRow.style.flexShrink = 0;
-            _tabs = new VisualElement[2];
-            for (int i = 0; i < 2; i++)
+            _tabs = new VisualElement[PageNames.Length];
+            for (int i = 0; i < PageNames.Length; i++)
             {
                 int t = i;
-                var b = OuUi.Button(i == 0 ? "VALUES" : "CONFIGS", "mxa-secondary mxa-library-action", () => SetPage(t), tabRow);
-                b.name = "pl-tab-" + i; b.style.flexGrow = 1; b.style.flexBasis = 0; b.style.height = 40; b.style.marginRight = i == 0 ? 6 : 0;
+                var b = OuUi.Button(PageNames[i], "mxa-secondary mxa-library-action", () => SetPage(t), tabRow);
+                b.name = "pl-tab-" + i; b.style.flexGrow = 1; b.style.flexBasis = 0; b.style.height = 40; b.style.marginRight = i + 1 < PageNames.Length ? 6 : 0;
                 b.style.borderBottomWidth = 3;
                 _tabs[i] = b;
             }
@@ -212,7 +213,7 @@ namespace Reflex.Port.OpenFrontEnd
             _status = OuUi.Text("", "mxa-note ou-garage-status", _panel); _status.style.whiteSpace = WhiteSpace.Normal;
             _hints = OuUi.Div("mxa-hints", _root);
             _nav.Screen = _panel;
-            _nav.OnTab = d => SetPage((_page + d + 2) % 2);
+            _nav.OnTab = d => SetPage((_page + d + PageNames.Length) % PageNames.Length);
             _nav.OnCancel = () => { if (_fieldRow.style.display == DisplayStyle.Flex) { _commit = null; FieldDone(); return true; } Close(true); return true; };
             _nav.OnAlt = () => { var f = _nav.Focused; if (f != null && _resetOf.TryGetValue(f, out var r)) { r(); Changed(); } };
             _nav.OnFind = () => _rows.Q<TextField>("pl-search")?.Focus();
@@ -229,9 +230,9 @@ namespace Reflex.Port.OpenFrontEnd
 
         void Hints()
         {
-            if (_modal && _page == 0) OuUi.Hints(_hints, (OuUi.KeySubmit, "TYPE VALUE"), ("←→", "ADJUST"), (OuUi.KeyAlt, "RESET VALUE"), (OuUi.KeyTabs, "PAGE"), (OuUi.KeyCancel, "BACK"));
+            if (_modal && _page != 1) OuUi.Hints(_hints, (OuUi.KeySubmit, "TYPE VALUE"), ("←→", "ADJUST"), (OuUi.KeyAlt, "RESET VALUE"), (OuUi.KeyTabs, "PAGE"), (OuUi.KeyCancel, "BACK"));
             else if (_modal) OuUi.Hints(_hints, (OuUi.KeySubmit, "SELECT"), (OuUi.KeyTabs, "PAGE"), (OuUi.KeyCancel, "BACK"));
-            else OuUi.Hints(_hints, ("`", "CLOSE"), ("MOUSE", _page == 0 ? "TUNE" : "SELECT"));
+            else OuUi.Hints(_hints, ("`", "CLOSE"), ("MOUSE", _page != 1 ? "TUNE" : "SELECT"));
         }
 
         /// Whether the working config is what the player's rides use (so USE FOR MY RIDES has nothing left to do).
@@ -283,7 +284,7 @@ namespace Reflex.Port.OpenFrontEnd
                 var lab = _tabs[i].Q<Label>(); if (lab != null) lab.style.color = on ? new StyleColor(Accent) : new StyleColor(StyleKeyword.Null);
             }
             if (_cls < 0) _cls = Mathf.Clamp(ReflexSave.GetInt("Physics.StudioClass", 2), 0, _cat.Classes.Count - 1);
-            if (_page == 0) ValuesPage(); else ConfigsPage();
+            if (_page == 0) ValuesPage(); else if (_page == 1) ConfigsPage(); else CrashesPage();
             Sub(); Hints();
             if (_modal) { var first = OuUi.FirstItem(_rows); _nav.DefaultItem = () => OuUi.FirstItem(_rows); if (first != null && _nav.Focused == null) _nav.Focus(first); }
         }
@@ -314,6 +315,43 @@ namespace Reflex.Port.OpenFrontEnd
             foreach (var p in list.Take(60))
                 foreach (var c in p.comps) { ValueRow(cls, p, c); n++; }
             if (n == 0) OuUi.Text("NO VALUES MATCH", "mxa-note", _rows);
+        }
+
+        /// The pages (the tabs' order): the vehicle values, the configs, the crash values (issue 157).
+        static readonly string[] PageNames = { "VALUES", "CONFIGS", "CRASHES" };
+
+        /// (issue 157) The crash values in percent of the original's; a change reaches the running event at the next frame (the core's
+        /// wreck checker reads the config every frame).
+        void CrashesPage()
+        {
+            if (_cat.Crashes.Count == 0) { OuUi.Text("THIS CORE HAS NO CRASH VALUES: UPDATE OPEN REFLEX", "mxa-note", _rows); return; }
+            OuUi.Text(PhysicsLibrary.CrashesNote, "mxa-note", _rows);
+            foreach (var k in _cat.Crashes)
+            {
+                var crash = k;
+                if (crash.id == PhysicsLibrary.SaveId)
+                {
+                    var trow = PhysicsLibrary.SaveToggleRow(_rows, crash, "pl-crash-save", () => _work, () => Changed(), out Action trefresh);
+                    trow.style.height = 46;
+                    var tlab = trow.Q<Label>(className: "mxa-row-label"); if (tlab != null) tlab.style.fontSize = 18;
+                    _resetOf[trow] = () => { _work.crashes.Remove(crash.id); trefresh(); };
+                    _refresh.Add(trefresh);
+                    string thelp = crash.label + ": " + crash.desc + " " + (_work.allVehicles ? "For every rider." : "For your rider only.");
+                    trow.RegisterCallback<FocusInEvent>(_ => _help.text = thelp);
+                    continue;
+                }
+                int min = Mathf.RoundToInt(crash.min * 100f), max = Mathf.RoundToInt(crash.max * 100f), def = Mathf.RoundToInt(crash.def * 100f);
+                var row = PhysicsLibrary.PercentRow(_rows, crash.label, "pl-crash-" + crash.id, min, max, def,
+                    () => Mathf.RoundToInt((_work.crashes.TryGetValue(crash.id, out float x) ? x : crash.def) * 100f),
+                    pct => { if (pct == def) _work.crashes.Remove(crash.id); else _work.crashes[crash.id] = pct / 100f; },
+                    () => Changed(), out Action refresh);
+                row.style.height = 46;
+                var lab = row.Q<Label>(className: "mxa-row-label"); if (lab != null) lab.style.fontSize = 18;
+                _resetOf[row] = () => { _work.crashes.Remove(crash.id); refresh(); };
+                _refresh.Add(refresh);
+                string help = crash.label + ": " + crash.desc + " 100 % is the original's. Steps of 10, or type any whole number of " + min + " .. " + max + ". " + (_work.allVehicles ? "For every rider." : "For your rider only.");
+                row.RegisterCallback<FocusInEvent>(_ => _help.text = help);
+            }
         }
 
         void ConfigsPage()
@@ -462,32 +500,43 @@ namespace Reflex.Port.OpenFrontEnd
         {
             string key = PhysicsConfig.Key(cls.id, p.name, c.index);
             string label = p.Label.ToUpperInvariant() + (p.comps.Count > 1 ? " · " + c.label : "");
-            string unit = PhysicsCatalog.Param.ShortUnit(c.unit);
-            float min = c.min, max = c.max, def = c.def, step = p.Toggle ? 1f : NiceStep(max - min);
-            float Get() => _work.values.TryGetValue(key, out float x) ? x : def;
-            bool Changed_() => _work.values.ContainsKey(key);
+            float def = c.def;
+            BarRow(label, null, p.name, c.min, c.max, def, p.Toggle ? 1f : NiceStep(c.max - c.min), PhysicsCatalog.Param.ShortUnit(c.unit),
+                   () => _work.values.TryGetValue(key, out float x) ? x : def, () => _work.values.ContainsKey(key),
+                   x => { if (Mathf.Abs(x - def) <= Mathf.Abs(def) * 1e-6f) _work.values.Remove(key); else _work.values[key] = x; },
+                   () => _work.values.Remove(key), label + ": " + p.Describe(c));
+        }
+
+        /// A value row of the panel: label (the raw file name small under it), a bar over min .. max, the number (marked when changed).
+        void BarRow(string label, string name, string rawName, float min, float max, float def, float step, string unit,
+                    Func<float> Get, Func<bool> Changed_, Action<float> store, Action reset, string help)
+        {
             var row = OuUi.Div("mxa-row", _rows);
+            if (name != null) row.name = name;
             row.style.height = 46;
             var lab = OuUi.Text(label, "mxa-row-label", row); lab.style.fontSize = 18; lab.style.marginTop = -6;
-            var raw = OuUi.Text(p.name, null, row);   // the file's raw name, small (share codes use it)
-            raw.style.position = Position.Absolute; raw.style.left = 20; raw.style.bottom = 1; raw.style.fontSize = 11; raw.style.opacity = 0.5f; raw.style.letterSpacing = 0;
+            if (rawName != null)
+            {
+                var raw = OuUi.Text(rawName, null, row);   // the file's raw name, small (share codes use it)
+                raw.style.position = Position.Absolute; raw.style.left = 20; raw.style.bottom = 1; raw.style.fontSize = 11; raw.style.opacity = 0.5f; raw.style.letterSpacing = 0;
+            }
             var right = OuUi.Div("mxa-row-value", row);
             var track = OuUi.Div("mxa-slider", right);
             var fill = OuUi.Div("mxa-slider-fill", track);
             var val = OuUi.Text("", "mxa-value mxa-value-narrow", right);
+            bool focused = false;   // the focused row's fill can be the accent: the stylesheet's text colour then, not the changed mark's
             void Show()
             {
                 float x = Get(); bool ch = Changed_();
                 fill.style.width = Length.Percent(max > min ? Mathf.Clamp01((x - min) / (max - min)) * 100f : 0f);
                 val.text = (ch ? "● " : "") + Num(x) + (unit.Length > 0 ? " " + unit : "");
-                var col = ch ? new StyleColor(Accent) : new StyleColor(StyleKeyword.Null);
+                var col = ch && !focused ? new StyleColor(Accent) : new StyleColor(StyleKeyword.Null);
                 val.style.color = col; lab.style.color = col;
             }
             void Set(float x)
             {
                 if (float.IsNaN(x) || float.IsInfinity(x)) return;
-                x = Mathf.Clamp(x, min, max);
-                if (Mathf.Abs(x - def) <= Mathf.Abs(def) * 1e-6f) _work.values.Remove(key); else _work.values[key] = x;
+                store(Mathf.Clamp(x, min, max));
                 Show(); Changed();
             }
             track.pickingMode = PickingMode.Position;
@@ -502,9 +551,10 @@ namespace Reflex.Port.OpenFrontEnd
                 if ((x < def && next > def) || (x > def && next < def)) next = def;
                 Set(next);
             });
-            _resetOf[row] = () => { _work.values.Remove(key); Show(); };
+            _resetOf[row] = () => { reset(); Show(); };
             _refresh.Add(Show);
-            row.RegisterCallback<FocusInEvent>(_ => _help.text = label + ": " + p.Describe(c));
+            row.RegisterCallback<FocusInEvent>(_ => { focused = true; Show(); _help.text = help; });
+            row.RegisterCallback<FocusOutEvent>(_ => { focused = false; Show(); });
             Show();
         }
 

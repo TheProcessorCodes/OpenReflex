@@ -239,6 +239,7 @@ namespace Reflex.Port.Content
         }
         static void Validate(ProfileData p)
         {
+            ReplaceUninstalledPieces(p);   // (CoreGarageProfile.Repair.cs: gear / parts of a pack that was taken out again)
             ValidateTuning(p);
             if (p.T("PlayerRider").rows != 1) throw new InvalidDataException("Garage requires one local rider.");
             var v = p.T("PlayerVehicle");
@@ -252,11 +253,12 @@ namespace Reflex.Port.Content
             for (int r = 0; r < v.rows; r++) if (!vehicleIds.Add(v.Int("PlayerVehicleId", r))) throw new InvalidDataException("Duplicate profile vehicle.");
             for (int r = 0; r < v.rows; r++) if (Row("VehicleModel", "VehicleModelId", v.Int("VehicleModelId", r)) == null) throw new InvalidDataException("Profile vehicle model is unavailable in this install.");
             var gearTypes = new HashSet<int>(); var g = p.T("PlayerRiderGear");
-            for (int r = 0; r < g.rows; r++) if (!gearTypes.Add(Rfx.Int(Row("RiderGear", "RiderGearId", g.Int("RiderGearId", r)), "RiderGearTypeId"))) throw new InvalidDataException("Duplicate rider gear slot.");
+            // (unavailable before duplicate: two pieces the install does not have are both of "no type", which is not a doubled slot)
             for (int r = 0; r < g.rows; r++) if (Row("RiderGear", "RiderGearId", g.Int("RiderGearId", r)) == null) throw new InvalidDataException("Profile rider gear is unavailable in this install.");
+            for (int r = 0; r < g.rows; r++) if (!gearTypes.Add(Rfx.Int(Row("RiderGear", "RiderGearId", g.Int("RiderGearId", r)), "RiderGearTypeId"))) throw new InvalidDataException("Duplicate rider gear slot.");
             var partSlots = new HashSet<string>(); var parts = p.T("PlayerVehicleParts");
-            for (int r = 0; r < parts.rows; r++) if (!partSlots.Add(parts.Int("PlayerVehicleId", r) + ":" + Rfx.Int(Row("VehiclePart", "VehiclePartId", parts.Int("VehiclePartId", r)), "VehiclePartTypeId"))) throw new InvalidDataException("Duplicate vehicle part slot.");
             for (int r = 0; r < parts.rows; r++) if (v.Find("PlayerVehicleId", parts.Int("PlayerVehicleId", r)) < 0 || Row("VehiclePart", "VehiclePartId", parts.Int("VehiclePartId", r)) == null) throw new InvalidDataException("Profile vehicle part is unavailable in this install.");
+            for (int r = 0; r < parts.rows; r++) if (!partSlots.Add(parts.Int("PlayerVehicleId", r) + ":" + Rfx.Int(Row("VehiclePart", "VehiclePartId", parts.Int("VehiclePartId", r)), "VehiclePartTypeId"))) throw new InvalidDataException("Duplicate vehicle part slot.");
             for (int r = 0; r < parts.rows; r++)
             {
                 int model = v.Int("VehicleModelId", v.Find("PlayerVehicleId", parts.Int("PlayerVehicleId", r))), part = parts.Int("VehiclePartId", r);

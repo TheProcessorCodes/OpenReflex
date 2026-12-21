@@ -10,6 +10,7 @@
  * Rotation track: +0x00 -> keys (12 bytes: time, packed rotation u16 angle / int16 x y z), +0x04 cached segment, +0x0c enabled,
  * +0x10 key count. Position track: +0x00 -> keys (16 bytes: time, x y z), +0x08 interpolated, +0x0c key count. */
 #include "anim_ik.h"
+#include "map_scale.h"
 #include "anim.h"
 #include "build_xml.h"
 #include "build_alloc.h"
@@ -198,6 +199,10 @@ void rx_spline_entity_sample(rx_addr ent, float t, rx_addr out) {
     SF32(out, 0x2c, 0.0f);
     SU32(out, 0x38, U32(pos, 8));
     SF32(out, 0x3c, 1.0f);
+    {   /* MAP SCALE (port, map_scale.h SPLINES): the place on a level's spline in the scaled world; nothing at 1 */
+        const float k = rx_ms_spline_scale(obj);
+        if (k != 1.0f) { SF32(out, 0x30, F32(out, 0x30) * k); SF32(out, 0x34, F32(out, 0x34) * k); SF32(out, 0x38, F32(out, 0x38) * k); }
+    }
     ANIM_FRAME_LEAVE(A);
 }
 RX_FUNCTION(0x006bb6e0, rx_spline_entity_sample)

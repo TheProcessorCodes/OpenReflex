@@ -28,6 +28,14 @@ namespace Reflex.Port.RxCore
         static readonly RxNativeLoader.Fn<TimingFn> timing = new RxNativeLoader.Fn<TimingFn>("rx_champ_weekend_set_timing");
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int ClockFn(IntPtr session, ref Clock clock);
         static readonly RxNativeLoader.Fn<ClockFn> clockFn = new RxNativeLoader.Fn<ClockFn>("rx_session_champ_clock");
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int SessionFn(IntPtr session);
+        static readonly RxNativeLoader.Fn<SessionFn> practiceEnd = new RxNativeLoader.Fn<SessionFn>("rx_session_champ_practice_end");
+        /// (the owner's rule of 2026-12-08) PRACTICE after its clock: a rider standing still this long (activity seconds) has its practice ended.
+        public const float IdleEndSeconds = 10f, IdleSpeed = 3f;   // (the bike's speed in ft/s: about 2 mph)
+        static float stillSince = -1f; static bool noPracticeEnd;
+        /// This game's rider's PRACTICE ended without a last crossing (standing still after the clock, or a SPAWN MARKER then): online the host
+        /// is told (OnlineWeekendGlue: "retire", its best lap stands).
+        public static volatile bool PracticeEndedEarly;
 
         /// The running stage's clock (rx_champ_clock): read on the worker after every frame of a stage's session.
         [StructLayout(LayoutKind.Sequential)]
@@ -41,6 +49,7 @@ namespace Reflex.Port.RxCore
             public int flag;           // the leader took the flag: every other rider finishes at its next crossing
             public int extra_laps, num_laps;
             public float expired_at, flag_at;
+            public float hold_until;   // after the flag: the activity clock at which the riders still on track are finished (0 before)
         }
 
         static readonly object sync = new object();
@@ -61,6 +70,10 @@ namespace Reflex.Port.RxCore
         public static string EventKey;
         /// The level the weekend races at (the location Arm was given last).
         public static string Location { get { lock (sync) return armedLocation; } }
+        /// TRACK WEAR (RxTrackWear, issue #45): when the track is prepared between the stages (RxTrackWear.PrepEvery: the original, every stage
+        /// on the untouched track). Set by whoever sets the weekend up (the setup page, the online host's rules) before a stage is armed; back to
+        /// the default when the weekend is abandoned. (The stages' erosion is the ride's TRACK EROSION: RxTrackWear.Ride at the launch.)
+        public static int Prep = RxTrackWear.PrepEvery;
         /// The last session-side failure (shown by the shell), null when none.
         public static string LastError;
 
@@ -105,6 +118,7 @@ namespace Reflex.Port.RxCore
             catch (DllNotFoundException e) { LastError = "The core library is not loaded: " + e.Message; return false; }
             if (BitConverter.ToUInt32(w, 0) != Size) { LastError = "The core's championship weekend has another layout: rebuild the core and the player."; return false; }
             lock (sync) { weekend = w; armed = false; applied = false; recorded = false; appliedSession = IntPtr.Zero; haveClock = false; }
+            RxTrackWear.End();   // (a new weekend carries no track; Prep is set by whoever sets it up)
             EventKey = eventKey; LastError = null;
             return true;
         }
@@ -140,6 +154,11 @@ namespace Reflex.Port.RxCore
             }
         }
         /// The running timed stage's clock as the core has it after the last frame (false: none read yet, or no timed stage runs).
+        /// The running stage is a National / Supercross weekend's PRACTICE: it starts as PRACTICE does (the gate down, no countdown, SPAWN
+        /// MARKERS), its board lists best laps, the clock's end lets every rider finish the lap it is on, END PRACTICE leaves it early (the core:
+        /// practice.h rx_practice_champ_stage).
+        public static bool PracticeInSession { get { lock (sync) return applied && weekend != null && sessionPractice; } }
+        static bool sessionPractice;
         public static bool SessionClock(out Clock c)
         {
             lock (sync) { c = clock; return applied && haveClock && clock.timed != 0; }
@@ -155,11 +174,24 @@ namespace Reflex.Port.RxCore
             return laps > 0 ? laps + (laps == 1 ? " LAP" : " LAPS") : "";
         }
 
-        public static void Abandon() { lock (sync) { weekend = null; armed = false; applied = false; recorded = false; restartRequested = false; appliedSession = IntPtr.Zero; sessionStage = -1; haveClock = false; } EventKey = null; }
+        public static void Abandon() { lock (sync) { weekend = null; armed = false; applied = false; recorded = false; restartRequested = false; appliedSession = IntPtr.Zero; sessionStage = -1; haveClock = false; } EventKey = null; RxTrackWear.End(); Prep = RxTrackWear.PrepEvery; }
 
         /// The current stage's race is launched at `location` (the level, "NAT_Concord"): the next exhibition load there runs it. False when
         /// there is no weekend or it is over.
-        public static bool Arm(string location) { lock (sync) { armed = weekend != null && !FinishedLocked; armedLocation = location; return armed; } }
+        public static bool Arm(string location)
+        {
+            lock (sync)
+            {
+                armed = weekend != null && !FinishedLocked; armedLocation = location;
+                if (armed)
+                {   // TRACK WEAR: whether the stage starts on the track the stage before left
+                    int s = BitConverter.ToInt32(weekend, 12);
+                    string before = s > 0 && s <= MaxStages ? SL(StagesAt + (s - 1) * StageSize, 16) : null;
+                    if (Prep != RxTrackWear.PrepEvery || RxTrackWear.Active) RxTrackWear.Stage(location, RxTrackWear.Carries(Prep, before));
+                }
+                return armed;
+            }
+        }
         /// The next exhibition load runs a stage (armed, not applied yet).
         public static bool Armed { get { lock (sync) return armed && weekend != null; } }
         /// The label of the stage the next armed load runs ("MOTO 1"), null when nothing is armed for `location`.
@@ -185,14 +217,18 @@ namespace Reflex.Port.RxCore
                 int rc = Call(apply, session);
                 if (rc != 0) { LastError = Clean(RxApiNative.rx_session_last_error(session)); return "championship stage: " + LastError; }
                 applied = true; recorded = false; restartRequested = false; appliedSession = session; haveClock = false; started = false;
+                stillSince = -1f; PracticeEndedEarly = false;
                 sessionStage = BitConverter.ToInt32(weekend, 12);
+                int disc = BitConverter.ToInt32(weekend, 8);
+                sessionPractice = (disc == National || disc == Supercross) && sessionStage >= 0 && sessionStage < MaxStages
+                                  && SL(StagesAt + sessionStage * StageSize + 16, 32).EndsWith("ChampPractice", StringComparison.Ordinal);
                 return null;
             }
         }
 
         /// Worker thread, after every frame's snapshot: the stage recorded once its activity is in Post (4), so the results page, the
         /// in-game weekend card and the menus all see the result (the stage index moves on here, not at the session's end).
-        public static void AfterFrame(IntPtr session, int activityState)
+        public static void AfterFrame(IntPtr session, int activityState, float speed = -1f)
         {
             lock (sync)
             {
@@ -206,10 +242,28 @@ namespace Reflex.Port.RxCore
                 // (only a race that ran: the event's load states run as frames too, the prestart's in the menus among them, and the activity reads
                 // a state past Post there; recording then took the stage before it was raced)
                 if (activityState == 2 || activityState == 3) started = true;
+                IdleCheck(session, activityState, speed);
                 if (recorded || !started || activityState < 4) return;
                 recorded = true;
                 if (Call(record, session) != 0) LastError = Clean(RxApiNative.rx_session_last_error(session));
             }
+        }
+
+        /// (the owner's rule of 2026-12-08) PRACTICE: a rider standing still (the bike under IdleSpeed) for IdleEndSeconds of the activity's
+        /// clock, once the clock is up (the stillness counts from before it), has its practice ended: finished with its laps, its best lap kept.
+        /// Under the lock, on the worker. A paused offline world runs no frames, so its pause does not count.
+        static void IdleCheck(IntPtr session, int activityState, float speed)
+        {
+            if (!sessionPractice || noPracticeEnd || PracticeEndedEarly || !haveClock || activityState != 2 || speed < 0f) { stillSince = -1f; return; }
+            float now = clock.elapsed;
+            if (speed > IdleSpeed) { stillSince = -1f; return; }
+            if (stillSince < 0f || now < stillSince) stillSince = now;
+            if (clock.flag == 0 || now - stillSince < IdleEndSeconds) return;
+            int rc;
+            try { rc = practiceEnd.Get()(session); }
+            catch (EntryPointNotFoundException) { noPracticeEnd = true; return; }
+            stillSince = -1f;
+            if (rc == 1) { PracticeEndedEarly = true; OpenReflexSimulation.Log($"Championship weekend: PRACTICE: the rider stood still {IdleEndSeconds:0} s after the clock: its practice is over"); }
         }
 
         /// Worker thread (between two frames): the local rider leaves the running stage (the pause page's RETIRE): the stage is recorded with the
@@ -239,7 +293,7 @@ namespace Reflex.Port.RxCore
                 if (!applied || weekend == null || session != appliedSession) return;
                 applied = false; sessionStage = -1; appliedSession = IntPtr.Zero; haveClock = false;
                 if (recorded) return;
-                if (restartRequested) { restartRequested = false; armed = !FinishedLocked; return; }
+                if (restartRequested) { restartRequested = false; armed = !FinishedLocked; RxTrackWear.Again(); return; }
                 int rc = RecordOrRetire(session);
                 if (rc != 0) LastError = Clean(RxApiNative.rx_session_last_error(session));
             }
@@ -314,6 +368,42 @@ namespace Reflex.Port.RxCore
             if (t >= l) { h += l; l = 0; t = 0; }   // (everyone would go through: no LCQ)
             toMain = h; lcqLast = h + l; lcqToMain = t;
         }
+        /// How many riders stage `s` puts on track, as the core's champ_in_field decides it (champ_weekend_session.inc): an LCQ's and a MAIN's
+        /// field come from the heat's places and its split. 0 for a stage the whole field rides, or when the heat has no places yet. The event
+        /// itself is still loaded with the whole field (FIELD SIZE): the riders out of the stage get no vehicle.
+        public static int StageFieldSize(int s)
+        {
+            lock (sync)
+            {
+                if (weekend == null || s < 0 || s >= MaxStages) return 0;
+                int field = BitConverter.ToInt32(weekend, StagesAt + s * StageSize + 68);
+                if (field != FieldLcq && field != FieldMain) return 0;
+                int stages = Math.Min(BitConverter.ToInt32(weekend, 16), MaxStages), heat = -1, lcq = -1;
+                for (int k = 0; k < stages; k++)
+                {
+                    string label = SL(StagesAt + k * StageSize, 16);
+                    if (heat < 0 && label == "HEAT") heat = k;
+                    if (lcq < 0 && label == "LCQ") lcq = k;
+                }
+                if (heat < 0) return 0;
+                int riders = Math.Min(BitConverter.ToInt32(weekend, RiderCountAt), MaxRiders), heatField = 0;
+                int Place(int r, int stage) => BitConverter.ToInt32(weekend, RidersAt + r * RiderSize + 60 + 4 * stage);
+                for (int r = 0; r < riders; r++) if (Place(r, heat) >= 1) heatField++;
+                if (heatField == 0) return 0;
+                Split(heatField, out int toMain, out int lcqLast, out int lcqToMain);
+                int n = 0;
+                for (int r = 0; r < riders; r++)
+                {
+                    int h = Place(r, heat);
+                    if (field == FieldLcq ? h > toMain && h <= lcqLast
+                                          : h >= 1 && h <= toMain || lcq >= 0 && Place(r, lcq) >= 1 && Place(r, lcq) <= lcqToMain) n++;
+                }
+                return n;
+            }
+        }
+        /// The running session's stage field (StageFieldSize), 0 when no stage runs or the whole field rides it.
+        public static int SessionFieldSize { get { lock (sync) return applied && weekend != null ? StageFieldSize(sessionStage) : 0; } }
+
         public static int RiderCount => Math.Min(I(RiderCountAt), MaxRiders);
         /// The i-th rider of the overall order (best first).
         public static int Overall(int i) => I(OverallAt + 4 * i);

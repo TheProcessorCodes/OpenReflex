@@ -1,0 +1,5 @@
+# the Untamed engine sound importer and the runtime's set reader, beyond the converter's foundation (tests/untamed_convert/foundation.txt);
+# repo-relative paths, one per line
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedEngineSounds.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedEngineSets.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedEngineMachine.cs

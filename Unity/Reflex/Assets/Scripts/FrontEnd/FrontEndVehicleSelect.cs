@@ -622,6 +622,8 @@ namespace Reflex.Port.FrontEnd
         static Mesh floorMesh; static Shader floorShader; GameObject floor;
         /// Draws the plate (the open shell's garage turns it on; the original pages keep the bare models).
         public bool stageFloor;
+        /// How far the plate reaches beyond what stands on it (feet).
+        public float floorMargin = 1.2f;
         GameObject MakeFloor()
         {
             try
@@ -674,7 +676,7 @@ namespace Reflex.Port.FrontEnd
             if (hasBike) { Grow(b.min.x, b.min.z); Grow(b.max.x, b.max.z); }
             if (hasRider) { Grow(riderFoot.xMin, riderFoot.yMin); Grow(riderFoot.xMax, riderFoot.yMax); }   // the posed skin's own footprint (both feet inside)
             float cx = (x0 + x1) * 0.5f, cz = (z0 + z1) * 0.5f;
-            float r = Mathf.Sqrt(Mathf.Pow((x1 - x0) * 0.5f, 2) + Mathf.Pow((z1 - z0) * 0.5f, 2)) + 1.2f;
+            float r = Mathf.Sqrt(Mathf.Pow((x1 - x0) * 0.5f, 2) + Mathf.Pow((z1 - z0) * 0.5f, 2)) + floorMargin;
             floor.SetActive(true); plateC = new Vector2(cx, cz); plateR = r;
             floor.transform.localPosition = new Vector3(cx, -0.03f, cz); floor.transform.localScale = new Vector3(r, 1, r);
         }
@@ -819,36 +821,18 @@ namespace Reflex.Port.FrontEnd
             if (highRes)
             {
                 var hr = HighResRider(rs);
-                if (hr != null) { try { return ReflexRiderModel.Build(hr); } catch (Exception e) { Debug.LogWarning("[Garage] HR rider: " + e.Message + " (the normal gear)"); } }
+                if (hr != null) { try { return TrueBounds(ReflexRiderModel.Build(hr)); } catch (Exception e) { Debug.LogWarning("[Garage] HR rider: " + e.Message + " (the normal gear)"); } }
             }
-            return ReflexRiderModel.Build(rs);
+            return TrueBounds(ReflexRiderModel.Build(rs));
         }
-        public static RiderSpec HighResRider(RiderSpec rs)
+        /// The garage's one rider keeps bounds that follow his bones: the stage's camera is fitted to them (RiderBounds), and the riders' fixed
+        /// 16 ft race bounds (ReflexRiderModel.RiderBoundsFeet: a rider out of view is not skinned) made every shot with the rider in it stand far back.
+        static ReflexRiderModel TrueBounds(ReflexRiderModel r)
         {
-            if (rs == null) return null;
-            var install = VehicleCatalog.Shared.install;
-            (string db, string pkg) Twin(string db, string pkg)
-            {
-                // (a pack's package keeps its namespace: "mod:kit/<hash>>RiderDLC010_graphicskit" -> "mod:kit/<hash>>HR_RiderDLC010_graphicskit", KitPacks)
-                string ns = BikeMods.NamespaceOf(db), bare = BikeMods.BaseDb(db);
-                if (db == null || pkg == null || bare.StartsWith("HR_", StringComparison.Ordinal)) return (db, pkg);
-                if (install.Pkg(ns + "HR_" + bare, "HR_" + pkg) != null) return (ns + "HR_" + bare, "HR_" + pkg);
-                if (install.Pkg(ns + "HR_" + bare, pkg) != null) return (ns + "HR_" + bare, pkg);
-                return (db, pkg);
-            }
-            var o = new RiderSpec { hierarchyDb = rs.hierarchyDb, hierarchyPkg = rs.hierarchyPkg, hierarchyAsset = rs.hierarchyAsset, gearIds = rs.gearIds };
-            (o.skinDb, o.skinPkg) = Twin(rs.skinDb, rs.skinPkg);
-            bool any = false;
-            foreach (var p in rs.parts)
-            {
-                var m = Twin(p.modelDb, p.modelPkg); var t = Twin(p.matsDb, p.matsPkg);
-                any |= m.db != p.modelDb;
-                string asset = p.asset != null && m.db != p.modelDb && install.Pkg(m.db, m.pkg)?.Find("HR_" + p.asset, "model") != null ? "HR_" + p.asset : m.db != p.modelDb ? null : p.asset;
-                o.parts.Add(new RiderSpec.Part { key = p.key, modelDb = m.db, modelPkg = m.pkg, asset = asset, matsDb = t.db, matsPkg = t.pkg });
-            }
-            foreach (var e in rs.extraMaterials) o.extraMaterials.Add(Twin(e.db, e.pkg));
-            return any ? o : null;
+            if (r != null && r.root) foreach (var smr in r.root.GetComponentsInChildren<SkinnedMeshRenderer>(true)) smr.updateWhenOffscreen = true;
+            return r;
         }
+        public static RiderSpec HighResRider(RiderSpec rs) => ReflexRiderModel.HighRes(rs);
 
         static Bounds Bounds(params GameObject[] gs)
         {
@@ -1279,6 +1263,78 @@ namespace Reflex.Port.FrontEnd
             var ts = new[] { bike.chassis ? bike.chassis.transform : null, bike.frontWheel, bike.rearWheel };
             bikeRest = ts.Where(t => t).Select(t => (t, t.localPosition, t.localRotation)).ToArray();
             frontSpin = rearSpin = 0; BikeGroundLift = 0;
+            nodeParts = null; nodeMotion = null; nodeShift = Vector3.zero;
+        }
+
+        // ---- the trick preview's vehicle (OpenFrontEnd/OpenStuntPreview): nodes of the vehicle's hierarchy turned and moved from their rest (a
+        // stunt's vehicle clip: the frame, the forks), every part following its node as in a ride (OriginalBikePose: live world(node) *
+        // inverse(bind world(node))), here from the rest placement the garage gave it.
+        (Transform t, int node, Matrix4x4 rest)[] nodeParts;   // every posed part, its hierarchy node and its rest placement in the chassis' space
+        Matrix4x4[] nodeBindLocal, nodeBindInverse, nodeWorld, nodeMotion;   // per hierarchy node; nodeMotion: bind -> now in model space (null: at rest)
+        int[] nodeOrder;                                                     // the nodes, parents first
+
+        /// The vehicle's hierarchy nodes moved from rest: local[name] is laid over the node's rest placement in its parent (local = bind local
+        /// * local[name]); a node without an entry keeps its rest placement in its parent. null or empty: the vehicle at rest. shift: the whole
+        /// vehicle moved by this on top (world).
+        public void SetBikeNodes(Dictionary<string, Matrix4x4> local, Vector3 shift = default)
+        {
+            if (bikeRest == null || bike == null || !bike.pose || !bike.chassis || bike.hierarchyBind == null || bike.hierarchyParents == null) return;
+            SetBikeMotion(Matrix4x4.identity, 0, 0);
+            var pose = bike.pose; var bind = bike.hierarchyBind; var parents = bike.hierarchyParents; int n = bind.Length;
+            var chassis = bike.chassis.transform.localToWorldMatrix;
+            if (nodeParts == null || nodeParts.Length != pose.parts.Length)
+            {
+                if (nodeParts != null && nodeMotion != null) PlaceNodeParts(chassis, null);   // (parts were added while it was moved: back to rest first)
+                var inverse = chassis.inverse;
+                nodeParts = new (Transform, int, Matrix4x4)[pose.parts.Length];
+                for (int i = 0; i < nodeParts.Length; i++)
+                    nodeParts[i] = (pose.parts[i], pose.nodes[i], pose.parts[i] ? inverse * pose.parts[i].localToWorldMatrix : Matrix4x4.identity);
+                nodeBindLocal = new Matrix4x4[n]; nodeBindInverse = new Matrix4x4[n]; nodeWorld = new Matrix4x4[n]; nodeMotion = null;
+                var order = new List<int>(n); var placed = new bool[n];
+                for (int pass = 0; pass < n && order.Count < n; pass++)
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (placed[i]) continue;
+                        int p = parents[i];
+                        if (p >= 0 && p < n && !placed[p]) continue;
+                        placed[i] = true; order.Add(i);
+                        nodeBindInverse[i] = bind[i].inverse;
+                        nodeBindLocal[i] = p >= 0 && p < n ? nodeBindInverse[p] * bind[i] : bind[i];
+                    }
+                nodeOrder = order.ToArray();
+            }
+            if (local == null || local.Count == 0) { if (nodeMotion != null) { nodeShift = Vector3.zero; PlaceNodeParts(chassis, null); } nodeMotion = null; return; }
+            nodeMotion ??= new Matrix4x4[n]; nodeShift = shift;
+            foreach (int i in nodeOrder)
+            {
+                int p = parents[i];
+                var m = local.TryGetValue(bike.hierarchyNodes[i], out var l) ? nodeBindLocal[i] * l : nodeBindLocal[i];
+                nodeWorld[i] = p >= 0 && p < n ? nodeWorld[p] * m : m;
+                nodeMotion[i] = nodeWorld[i] * nodeBindInverse[i];
+            }
+            PlaceNodeParts(chassis, nodeMotion);
+        }
+        void PlaceNodeParts(Matrix4x4 chassis, Matrix4x4[] motion)
+        {
+            foreach (var (t, node, rest) in nodeParts)
+            {
+                if (!t) continue;
+                var w = motion != null && node >= 0 && node < motion.Length ? chassis * motion[node] * rest : chassis * rest;
+                Vector3 forward = w.GetColumn(2), up = w.GetColumn(1);
+                if (forward.sqrMagnitude < 1e-10f || up.sqrMagnitude < 1e-10f) continue;
+                t.SetPositionAndRotation((Vector3)w.GetColumn(3) + nodeShift, Quaternion.LookRotation(forward, up));
+            }
+        }
+        Vector3 nodeShift;
+        /// Where the hierarchy node is now (world; SetBikeNodes' motion on its bind place), null without it: the grips' and pegs' locators.
+        public Vector3? HierarchyPointNow(string name)
+        {
+            if (bike?.hierarchyNodes == null || bike.hierarchyBind == null || !bike.chassis) return null;
+            int k = Array.IndexOf(bike.hierarchyNodes, name);
+            if (k < 0) return null;
+            Vector3 p = bike.hierarchyBind[k].GetColumn(3);
+            if (nodeMotion == null || k >= nodeMotion.Length) return bike.chassis.transform.TransformPoint(p);
+            return bike.chassis.transform.TransformPoint(nodeMotion[k].MultiplyPoint3x4(p)) + nodeShift;
         }
         /// The vehicle's frame node (OBJ_Frame: the model's origin) at rest, garage space (zero without a vehicle).
         public Vector3 BikeRestOrigin => bikeRest != null && bikeRest.Length > 0 && bike?.chassis && bikeRest[0].t == bike.chassis.transform ? bikeRest[0].pos : Vector3.zero;
@@ -1312,6 +1368,11 @@ namespace Reflex.Port.FrontEnd
         }
         /// The vehicle spec last shown by ShowSpecs (null: none).
         public BikeSpec ShownBike { get; private set; }
+        /// The CUSTOM rim colour picker's live preview: the colour on the shown bike's rim materials at once, nothing built again
+        /// (Content/RimColors.cs; the next build with a new spec draws the saved colour itself).
+        public void TintRims(float[] rgb) { if (bike != null) RimColors.Apply(bike, rgb); }
+        /// The rim colour the shown bike draws (0..1), null: no bike or no rim material.
+        public float[] RimColorShown() => RimColors.Current(bike);
         /// A motocross bike is shown (two wheels: the push-bike walk's vehicle; not an ATV, a truck or a buggy).
         public bool ShowsBike => bike != null && ShownBike != null && !ShownBike.atv && !ShownBike.machine;
         /// The garage bike stand of the HR models (MX_Stand materials) shown or hidden (the menu world's walk rolls the bike on its wheels).
@@ -1322,29 +1383,40 @@ namespace Reflex.Port.FrontEnd
                 if (p.part && p.material != null && p.material.IndexOf("Stand", StringComparison.OrdinalIgnoreCase) >= 0 && p.part.gameObject.activeSelf != on) p.part.gameObject.SetActive(on);
         }
         /// The wheel meshes of an ATV / truck / buggy / UTV (parts on a hierarchy wheel or tyre node; their wheel groups are empty) with the
-        /// wheel centre they turn about (the axle's OBJ_*_Wheel node, model space = the chassis' local space). Empty for a bike.
-        public List<(Transform part, Vector3 pivot)> WheelParts()
+        /// wheel centre they turn about and the axle they turn around, both in the part's parent space (the original's: model space = the
+        /// chassis' local space, the axle its X). centreY: the first wheel's centre height in model space (the drive-in's tyre radius). Empty
+        /// for a bike. A machine .rxmod (RxMachinePose) keeps its parts in its mesh's own space under each node's holder: its wheel centres
+        /// and the frame's X there.
+        public List<(Transform part, Vector3 pivot, Vector3 axle)> WheelParts(out float centreY)
         {
-            var list = new List<(Transform, Vector3)>();
+            centreY = 0f;
+            var list = new List<(Transform, Vector3, Vector3)>();
             if (bike?.hierarchyNodes == null || bike.hierarchyBind == null) return list;
             var names = bike.hierarchyNodes;
-            Vector3? Center(string node)
+            var mp = bike.pose ? bike.pose.machine : null;
+            int Wheel(string node)
             {
                 foreach (var axle in new[] { "FRT", "BCK" }) foreach (var side in new[] { "LFT", "RHT" })
-                    if (node.Contains(axle) && node.Contains(side))
-                    {
-                        int k = Array.IndexOf(names, "OBJ_" + axle + "_" + side + "_Wheel");
-                        if (k >= 0) return bike.hierarchyBind[k].GetColumn(3);
-                    }
-                return null;
+                    if (node.Contains(axle) && node.Contains(side)) return Array.IndexOf(names, "OBJ_" + axle + "_" + side + "_Wheel");
+                return -1;
             }
+            Vector3 meshAxle = mp ? mp.frameRotation * Vector3.right : Vector3.right;
             foreach (var p in bike.parts)
             {
                 if (!p.part || p.node < 0 || p.node >= names.Length) continue;
                 string n = names[p.node];
                 if ((n.IndexOf("Wheel", StringComparison.Ordinal) < 0 && n.IndexOf("Tire", StringComparison.Ordinal) < 0) || n.IndexOf("Steering", StringComparison.Ordinal) >= 0) continue;
-                var c = Center(n);
-                if (c != null) list.Add((p.part, c.Value));
+                int k = Wheel(n);
+                if (k < 0) continue;
+                Vector3 pivot = bike.hierarchyBind[k].GetColumn(3);
+                if (mp)
+                {
+                    int wi = Array.IndexOf(mp.wheelNodes, k);
+                    if (wi < 0) continue;
+                    pivot = mp.wheelCentre[wi];
+                }
+                if (list.Count == 0) centreY = bike.hierarchyBind[k].m13;
+                list.Add((p.part, pivot, mp ? meshAxle : Vector3.right));
             }
             return list;
         }
@@ -1359,6 +1431,8 @@ namespace Reflex.Port.FrontEnd
         public string VehicleKind => bike == null || ShownBike == null ? null : ShownBike.atv ? "atv" : ShownBike.machine ? "machine" : "bike";
         /// The shown vehicle's chassis and front wheel (diagnostics: the menu world's motion log).
         public Transform BikeChassis => bike != null && bike.chassis ? bike.chassis.transform : null;
+        /// The shown vehicle's model (null: none).
+        public ReflexBikeModel BikeModel => bike;
         public Transform BikeFrontWheel => bike != null && bike.frontWheel ? bike.frontWheel : null;
         /// The idle clip waits (the walk poses the rider).
         public bool HoldIdle;

@@ -44,6 +44,7 @@ namespace Reflex.Port.Showcase
             yield return UiShowcase.Frames(20);
         }
         static string Verdict(string name) => Item(name)?.Q<Label>(className: "ou-tune2-verdict")?.text ?? "?";
+        static string Effect(string name) => Item(name)?.Q<Label>(className: "ou-tune2-effect")?.text ?? "?";
         static string[] Ends(string name) => Item(name)?.Query<Label>(className: "ou-tune2-end-name").ToList().Select(l => l.text).ToArray() ?? new string[0];
         static int[] Tuning()
         {
@@ -81,10 +82,19 @@ namespace Reflex.Port.Showcase
             var t0 = Tuning();
             yield return Adjust("garage-tuning-0", +1, 2);
             var t1 = Tuning();
-            Check(t1[1] == t0[1] + 10 && t1[0] == t0[0] - 10, $"RIGHT on ENGINE moves points to TOP SPEED (accel {t0[0]} -> {t1[0]}, top speed {t0[1]} -> {t1[1]}, saved): '{Verdict("garage-tuning-0")}'");
+            // ACCURATE TUNING (OpenReflex/TuneScale.cs): a step is the next split in the order of the real balance, not 5 points: the total stays and the gearing gets taller
+            var mr = FeGarageData.Unique("VehicleModel", "VehicleModelId", model);
+            float Gearing(int[] t) => Reflex.Port.RxCore.TuneScale.Gearing(Reflex.Port.RxCore.TuneScale.RatioOf(FeTables.I(mr, "DefaultEngine1", 0), FeTables.I(mr, "DefaultEngine2", 0), t[0], t[1]));
+            Check(t1[0] + t1[1] == t0[0] + t0[1] && Gearing(t1) < Gearing(t0), $"RIGHT on ENGINE moves toward TOP SPEED (accel {t0[0]} -> {t1[0]}, top speed {t0[1]} -> {t1[1]}, gearing x{Gearing(t0):0.000} -> x{Gearing(t1):0.000}, saved): '{Verdict("garage-tuning-0")}' '{Effect("garage-tuning-0")}'");
             yield return UiShowcase.Shot("tune-engine-right");
             yield return Adjust("garage-tuning-0", -1, 40);
             Check(Verdict("garage-tuning-0") == "MAX ACCELERATION", "LEFT all the way: '" + Verdict("garage-tuning-0") + "'");
+            {   // the left end is the strongest acceleration the bike has: no split of its points gears shorter
+                var tl = Tuning(); float most = Gearing(tl); bool strongest = true;
+                foreach (var sp in Reflex.Port.RxCore.TuneScale.ByPoints(FeTables.I(mr, "DefaultEngine1", 0), FeTables.I(mr, "DefaultEngine2", 0), tl[0], tl[1]))
+                    if (Gearing(new[] { sp.one, sp.two }) > most + 1e-6f) strongest = false;
+                Check(strongest, $"MAX ACCELERATION is the shortest gearing the bike reaches (x{most:0.000}, accel {tl[0]} / top speed {tl[1]}): '{Effect("garage-tuning-0")}'");
+            }
             yield return UiShowcase.Shot("tune-engine-max-left");
             Check(Verdict("garage-tuning-1").StartsWith("STOCK PART"), "the stock suspension says it has no points: '" + Verdict("garage-tuning-1") + "'");
             var ts = Tuning(); yield return Adjust("garage-tuning-1", +1);

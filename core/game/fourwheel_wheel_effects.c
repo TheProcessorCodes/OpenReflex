@@ -10,6 +10,7 @@
 #include "world_node.h"
 #include "vehicle_atv_wheels.h"
 #include "phys_crt.h"
+#include "map_scale.h"
 #ifdef RX_WHEEL_EFFECTS_COUNTERS
 extern void rx_wheel_effects_observe(unsigned role);
 #define WHEEL_OBSERVE(role) rx_wheel_effects_observe(role)
@@ -51,6 +52,8 @@ static void parameters(rx_addr P,rx_addr S,const wheel_layout*l){
 static void deform(rx_addr v,rx_addr S,float dt,const wheel_layout*l){
  const rx_addr early=v+l->early,late=v+l->late,P=S+l->params;unsigned water[4];
  for(unsigned i=0;i<4;i++){rx_addr obj=U32(simulation(v,l),objects[i]-l->wheel_delta);water[i]=obj&&WORLD_VCALL0(obj,0x58)==5;}
+ /* PORT ADDITION (map_scale.h, MESH GROUND): on a mesh-ground track a wheel on a collision entity keeps its track contact and stamps nothing */
+ unsigned mesh[4];for(unsigned i=0;i<4;i++){mesh[i]=water[i]&&rx_ms_mesh_ground();if(mesh[i])water[i]=0;}
  rx_addr sim=simulation(v,l);
  for(unsigned i=0;i<4;i++)if(U32(sim,contacts[i]-l->wheel_delta)&&!water[i])SU32(early,0x13d4+4*i,1);
  for(unsigned i=0;i<4;i++){
@@ -63,8 +66,10 @@ static void deform(rx_addr v,rx_addr S,float dt,const wheel_layout*l){
   SU32(P,8,i<2?late+0x1410+16*i:0);SU32(P,0x10,i<2?S+l->turn_axis:0);SU32(P,0x18,i<2?late+0x1460+4*i:0);SU32(P,0x1c,i<2?late+0x1430+4*i:0);SU32(P,0x30,i<2?late+0x1438+20*i:0);SU32(P,0x38,i<2?early+0x13f4+4*i:0);
   if(i==0)parameters(P,S,l);
   WHEEL_OBSERVE(0);
+  rx_ms_wheel_on_entity_set((int)mesh[i]);
   WORLD_CALL_SP(12,rx_world_wheel_deform_and_track_marks(P,v,U32(S,l->water),rx_bf(world_x87_pass(rx_fb(dt)))));
  }
+ rx_ms_wheel_on_entity_set(0);
  SU32(early,0x13e4,U32(early,0x13d4));SU32(early,0x13f0,U32(early,0x13e0));SU32(early,0x13e8,U32(early,0x13d8));SU32(early,0x13ec,U32(early,0x13dc));
  sim=simulation(v,l);for(unsigned i=0;i<4;i++)if(!U32(sim,contacts[i]-l->wheel_delta)||water[i])SU32(early,0x13d4+4*i,0);
 }

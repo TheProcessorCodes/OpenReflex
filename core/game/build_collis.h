@@ -16,6 +16,9 @@ extern "C" {
 rx_addr rx_collision_asset_io_create(rx_stream* s);
 /* FUN_0081b460 (EAX = stream): the geometry, 0 when the file header does not match */
 rx_addr rx_collision_geometry_load(rx_stream* s);
+/* FUN_0081a790's body: the kind 11 (oriented box) geometry fields of the 0x60 block b (+0x10 / +0x20 the class vectors, +0x30 the
+ * radius splat, +0x40 the class, +0x50 the half extents h) */
+void rx_collis_box_fill(rx_addr b, const float h[4]);
 #ifdef __cplusplus
 }
 #endif

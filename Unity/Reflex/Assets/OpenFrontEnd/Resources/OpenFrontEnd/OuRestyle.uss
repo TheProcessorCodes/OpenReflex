@@ -484,7 +484,12 @@
 .ou-frontend.mxa-root .ou-garage-card:focus { border-color: var(--oc-gold); background-color: var(--oc-glass-hi); }
 .ou-frontend.mxa-root .ou-number-hash { color: var(--oc-orange-hot); }
 .ou-frontend.mxa-root .ou-number { color: var(--oc-paper); }
-.ou-frontend.mxa-root .ou-crash-card { border-top-color: rgb(176, 52, 40); }
+.ou-frontend.mxa-root .ou-crash-card { border-top-color: rgb(176, 52, 40); padding-bottom: 10px; }
+/* the card's buttons keep their text's width and wrap to a second line when the column is too narrow (they used to shrink
+   and the 24 px chip labels ran out of them) */
+.ou-frontend.mxa-root .ou-crash-buttons { flex-wrap: wrap; }
+.ou-frontend.mxa-root .ou-crash-buttons > .ou-chip { flex-shrink: 0; margin: 0 10px 10px 0; padding: 0 16px; }
+.ou-frontend.mxa-root .ou-crash-buttons > .ou-chip > .mxa-button-label { font-size: 20px; letter-spacing: 2px; }
 
 /* ------------------------------------------------------------------ the garage stage (the 3D view's side) */
 
@@ -615,6 +620,16 @@
 .ou-frontend.mxa-root .ou-opt-side-title { font-size: 52px; text-shadow: 3px 3px 0 rgba(0, 0, 0, 0.7); }
 .ou-frontend.mxa-root .ou-opt-side-help { font-size: 30px; color: var(--oc-dim); -unity-font-definition: url("Fonts/BarlowCondensed-SemiBold.ttf"); -unity-font-style: normal; letter-spacing: 0.5px; }
 .ou-frontend.mxa-root .mxa-options-section { margin-top: 24px; }
+/* the options pages' conventions (w-optcoherent): when a change applies, under the focused row's help; why a dependent row is off, on the row */
+.ou-frontend.mxa-root .ou-opt-side-when {
+    align-self: flex-start; margin-top: 20px; padding: 3px 12px; font-size: 22px; letter-spacing: 2px; color: var(--oc-ink); background-color: var(--oc-dim);
+    -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal;
+}
+.ou-frontend.mxa-root .ou-opt-side-when-later { background-color: var(--oc-gold); }
+.ou-frontend.mxa-root .ou-opt-needs {
+    flex-grow: 1; flex-shrink: 1; margin-left: 18px; font-size: 20px; letter-spacing: 1.5px; color: var(--oc-dim); -unity-text-align: middle-left;
+    -unity-font-definition: url("Fonts/BarlowCondensed-SemiBold.ttf"); -unity-font-style: normal;
+}
 
 /* the controls page */
 .ou-frontend.mxa-root .mxa-ctl-cell { border-radius: 0; background-color: rgba(255, 255, 255, 0.07); }
@@ -684,12 +699,13 @@
 .ou-frontend.mxa-root .ou-hub-left .ou-hub-caption { text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.9); }
 
 /* the hub's left column: the logo, the big rows and the chips share one left edge and one width (the rows' 600 px) */
-.ou-frontend.mxa-root .ou-hub-left { justify-content: flex-start; padding-top: 150px; }   /* (the logo stays where it is from the hub to PLAY and back) */
+/* (the logo stays where it is from the hub to PLAY and back; 60 px: PLAY's six rows and its BACK chip end over the legend band at the bottom) */
+.ou-frontend.mxa-root .ou-hub-left { justify-content: flex-start; padding-top: 60px; }
 .ou-frontend.mxa-root .ou-hub-left > .ou-hub-logo { margin: 0 0 34px 0; }   /* (OuFrontEnd.uss pulled it 14 px left to make up for the 18 px the logo pads itself with) */
 .ou-frontend.mxa-root .ou-hub-logo > .ou-logo { padding-left: 0; }   /* (the logo's artwork starts at the menu's left edge) */
 .ou-frontend.mxa-root .ou-hub-small { flex-direction: row; align-self: flex-start; flex-shrink: 0; min-width: 608px; margin: 14px 0 0 0; }   /* (608: the chips' 8 px gaps, one trailing: 600 px of chips like the rows) */
 .ou-frontend.mxa-root .ou-hub-small > .ou-chip {
-    flex-grow: 1; flex-shrink: 0; margin: 0 8px 0 0; height: 46px; padding: 0 14px 0 9px;   /* (the 5 px bar on the left, so the label's space is even) */
+    flex-grow: 1; flex-shrink: 0; margin: 0 8px 8px 0; height: 46px; padding: 0 14px 0 9px;   /* (the 5 px bar on the left, so the label's space is even; 8 px under it too, so wrapped rows don't touch) */
 }
 .ou-frontend.mxa-root .ou-hub-small > .ou-chip > .mxa-button-label {
     flex-grow: 1; flex-shrink: 0; margin: 0; padding: 0 0 0 2px; font-size: 22px; letter-spacing: 2px; white-space: nowrap; overflow: visible;
@@ -701,8 +717,9 @@
     -unity-font-definition: url("Fonts/BarlowCondensed-SemiBold.ttf"); -unity-font-style: normal;
 }
 .ou-frontend.mxa-root .ou-hub-live > .ou-hub-caption { color: var(--oc-gold); }
+.ou-frontend.mxa-root .ou-hub-split > .ou-hub-button.ou-hub-side { padding-left: 0; padding-right: 8px; align-items: center; }   /* (LAN: centred past the 8 px bar on its left) */
 /* players right now (OpenShell.Presence.cs): under the chips, quiet; hidden without counts */
-.ou-frontend.mxa-root .ou-hub-presence { flex-direction: row; align-items: center; align-self: flex-start; margin: 16px 0 0 2px; }
+.ou-frontend.mxa-root .ou-hub-presence { flex-direction: row; align-items: center; align-self: flex-start; margin: 8px 0 0 2px; }   /* (+ the chips' 8 px bottom margin: 16 px) */
 .ou-frontend.mxa-root .ou-hub-presence-stat { flex-direction: row; align-items: center; margin: 0 26px 0 0; }
 .ou-frontend.mxa-root .ou-hub-presence-dot { width: 9px; height: 9px; border-radius: 5px; margin: 0 10px 0 0; background-color: rgb(92, 214, 120); }
 .ou-frontend.mxa-root .ou-hub-presence-online > .ou-hub-presence-dot { background-color: var(--oc-gold); }
@@ -729,6 +746,10 @@
 .ou-frontend.mxa-root .ou-portrait-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; background-color: var(--oc-orange); }
 .ou-frontend.mxa-root .ou-garage-card:focus .ou-portrait { border-color: var(--oc-gold); }
 .ou-frontend.mxa-root .ou-garage-card:focus .ou-portrait-bar { background-color: var(--oc-gold); }
+/* the hub's MOTOCARD card with a nation chosen: the flag under the picture (the picture a little smaller, so the card keeps about its height) */
+.ou-frontend.mxa-root .ou-garage-card-pic { flex-direction: column; align-items: center; flex-shrink: 0; margin-right: 22px; }
+.ou-frontend.mxa-root .ou-garage-card-pic .ou-portrait { width: 96px; height: 116px; margin-right: 0; }
+.ou-frontend.mxa-root .ou-garage-card-flag { width: 36px; height: 27px; flex-shrink: 0; margin-top: 5px; border-width: 1px; border-color: rgba(0, 0, 0, 0.5); }
 
 /* the head of the garage's RIDER tab: the portrait, the name, the jersey number and the credits as a motocard */
 .ou-frontend.mxa-root .ou-gmoto {
@@ -767,3 +788,74 @@
 .ou-frontend.mxa-root .rx-cam-live > .mxa-head { max-width: 760px; }
 .ou-frontend.mxa-root .mxa-link.rx-cam-delete > .mxa-button-label { color: rgb(255, 120, 104); }
 .ou-frontend.mxa-root .mxa-link.rx-cam-full > .mxa-button-label { color: var(--oc-dim); }
+/* (issue #22) the options pages' RESET ... TO DEFAULTS rows: a link at rest, the value rows' solid gold bar with dark text when focused */
+.ou-frontend.mxa-root .mxa-link.rx-opt-reset:focus { background-color: var(--oc-gold); border-left-color: var(--oc-gold); translate: 8px 0; }
+.ou-frontend.mxa-root .mxa-link.rx-opt-reset:focus > .mxa-button-label { color: var(--oc-ink); }
+
+/* ------------------------------------------------------------------ the GAME LIBRARY and its importers: the whole screen (w-importfull; OpenShell.ImportPages.cs) */
+
+/* the panel is the screen: edge to edge, no frame and no margin to the background; the hint band lies over its foot (the padding keeps the buttons above it) */
+.ou-frontend.mxa-root .mxa-panel.mxa-install.ou-full {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0; width: auto; max-width: none; margin: 0;
+    padding: 88px 64px 116px 64px; border-width: 0; border-radius: 0; background-color: var(--oc-glass-hi);
+}
+.ou-frontend.mxa-root .mxa-panel.mxa-install.ou-full > .mxa-screen-title { padding: 0 64px; }
+.ou-frontend.mxa-root .mxa-panel.mxa-install.ou-full > .mxa-install-text { margin: 4px 0 14px 0; font-size: 26px; color: var(--oc-paper); flex-shrink: 0; }
+/* the button row: buttons of their own width from the left, not one bar across the screen */
+.ou-frontend.mxa-root .ou-full > .mxa-install-buttons { margin-top: 18px; }
+.ou-frontend.mxa-root .ou-full > .mxa-install-buttons > .mxa-start, .ou-frontend.mxa-root .ou-full > .mxa-install-buttons > .mxa-secondary { flex-grow: 0; min-width: 300px; padding: 0 36px; margin-right: 14px; }
+/* the first-run import's pages keep a line length that reads */
+.ou-frontend.mxa-root .ou-importflow.ou-full .mxa-install-text, .ou-frontend.mxa-root .ou-importflow.ou-full .mxa-note { max-width: 1320px; }
+
+/* the library: the game itself across the width, its actions two abreast; the other games as a list of compact rows */
+.ou-frontend.mxa-root .ou-lib-main { padding: 12px 22px 14px 22px; margin-bottom: 8px; align-items: center; border-top-width: 6px; }
+.ou-frontend.mxa-root .ou-lib-main .mxa-track-title { font-size: 36px; }
+.ou-frontend.mxa-root .ou-lib-main .mxa-library-description { font-size: 22px; }
+.ou-frontend.mxa-root .ou-lib-main > .ou-library-actions { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; width: 540px; flex-shrink: 0; }
+.ou-frontend.mxa-root .ou-lib-main > .ou-library-actions > .mxa-library-action { width: 258px; height: 46px; margin: 4px 0 4px 12px; }
+.ou-frontend.mxa-root .mxa-library-action > .mxa-button-label { font-size: 22px; letter-spacing: 2px; }
+.ou-frontend.mxa-root .ou-lib-list { flex-direction: column; }
+.ou-frontend.mxa-root .ou-lib-row { flex-direction: row; align-items: center; padding: 8px 22px; margin-bottom: 6px; border-top-width: 2px; border-top-color: var(--oc-line); border-left-width: 6px; border-left-color: var(--oc-orange); }
+.ou-frontend.mxa-root .ou-lib-name { width: 30%; flex-shrink: 0; margin-right: 24px; }
+.ou-frontend.mxa-root .ou-lib-row .mxa-track-title { font-size: 32px; }
+.ou-frontend.mxa-root .ou-lib-row .mxa-library-platform { font-size: 17px; letter-spacing: 3px; margin: 0; }
+.ou-frontend.mxa-root .ou-lib-row > .mxa-library-copy { flex-grow: 1; flex-shrink: 1; margin-right: 24px; }
+.ou-frontend.mxa-root .ou-lib-row .mxa-library-description { font-size: 21px; color: var(--oc-dim); margin-top: 0; }
+.ou-frontend.mxa-root .ou-lib-row .mxa-library-state { font-size: 18px; margin-top: 2px; }
+.ou-frontend.mxa-root .ou-lib-row > .mxa-library-action { width: 240px; height: 48px; flex-shrink: 0; }
+.ou-frontend.mxa-root .ou-lib-row > .mxa-library-action:focus { translate: 0 0; }
+.ou-frontend.mxa-root .mxa-library-card .mxa-library-state.ou-lib-have { color: var(--ou-green); }
+.ou-frontend.mxa-root .mxa-library-card .mxa-error { margin-top: 4px; }
+
+/* a page of two columns: what to choose and what is chosen (left), the browser (right) */
+.ou-frontend.mxa-root .ou-imp-cols { flex-direction: row; flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-height: 0; }
+.ou-frontend.mxa-root .ou-imp-side { width: 32%; flex-shrink: 0; margin-right: 36px; overflow: hidden; }
+.ou-frontend.mxa-root .ou-imp-side > .mxa-install-text { margin: 4px 0 10px 0; font-size: 28px; color: var(--oc-paper); }
+.ou-frontend.mxa-root .ou-imp-side > .mxa-note { margin-bottom: 10px; }
+.ou-frontend.mxa-root .ou-imp-side > .mxa-dir-header { padding: 14px 4px 6px 4px; }
+.ou-frontend.mxa-root .ou-imp-side > .mxa-install-status { margin: 6px 4px 12px 4px; font-size: 24px; -unity-font-definition: url("Fonts/BarlowCondensed-SemiBold.ttf"); -unity-font-style: normal; }
+.ou-frontend.mxa-root .ou-imp-side .ou-imp-chosen { align-items: center; margin-bottom: 8px; }
+.ou-frontend.mxa-root .ou-imp-side .ou-imp-chosen .mxa-install-status { margin: 4px 0 0 0; font-size: 20px; }
+.ou-frontend.mxa-root .ou-imp-side .ou-imp-chosen > .ou-chip { flex-shrink: 0; margin-left: 12px; }
+.ou-frontend.mxa-root .ou-imp-main { flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-width: 0; }
+.ou-frontend.mxa-root .ou-imp-main > .mxa-path { flex-shrink: 0; margin-bottom: 10px; }
+.ou-frontend.mxa-root .ou-imp-main > .mxa-path > #unity-text-input { font-size: 24px; padding: 10px 14px; border-radius: 0; }
+/* the browser, as a file dialog: the drives and places beside the open folder */
+.ou-frontend.mxa-root .ou-imp-browser { flex-direction: row; flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-height: 160px; }
+.ou-frontend.mxa-root .ou-imp-browser > .mxa-dir-list { border-radius: 0; flex-shrink: 1; min-height: 0; }
+.ou-frontend.mxa-root .ou-imp-browser > .ou-imp-places { width: 340px; flex-grow: 0; flex-shrink: 0; margin-right: 10px; }
+.ou-frontend.mxa-root .ou-imp-browser > .ou-imp-folder { flex-grow: 1; flex-basis: 0; }
+.ou-frontend.mxa-root .ou-imp-browser .mxa-dir { padding: 9px 16px; white-space: normal; }
+.ou-frontend.mxa-root .ou-imp-browser .mxa-note { padding: 8px 16px; }
+
+/* a running scan or import: one centred column */
+.ou-frontend.mxa-root .ou-imp-centre { flex-grow: 1; justify-content: center; align-self: center; width: 62%; min-width: 900px; padding-bottom: 40px; }
+.ou-frontend.mxa-root .ou-imp-centre > .mxa-install-text { margin: 0 0 18px 0; font-size: 26px; }
+.ou-frontend.mxa-root .ou-imp-centre > .mxa-install-status { margin: 0 0 10px 0; font-size: 34px; color: var(--oc-paper); -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal; }
+.ou-frontend.mxa-root .ou-imp-centre > .ou-progress { height: 22px; margin-bottom: 18px; flex-shrink: 0; }
+.ou-frontend.mxa-root .ou-imp-centre > .mxa-secondary { align-self: flex-start; min-width: 300px; margin-top: 22px; }
+
+/* the lists of what was found / imported: the rows two abreast, their headings and notes across */
+.ou-frontend.mxa-root .ou-imp-grid { flex-direction: row; flex-wrap: wrap; align-items: stretch; }
+.ou-frontend.mxa-root .ou-imp-grid > Label { flex-basis: 100%; flex-grow: 0; flex-shrink: 1; }   /* (their margins inside the line: a width of 100 % would overflow it) */
+.ou-frontend.mxa-root .ou-imp-grid > .ou-cache-row { width: 49%; margin-right: 0.8%; }

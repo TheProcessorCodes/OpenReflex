@@ -267,8 +267,30 @@ namespace Reflex.Port.Content
             return o;
         }
 
+        /// Linux (a native player): the drives the desktop mounted, /run/media/<user>/<label>, /media/<user>/<label> and /mnt/<name>
+        /// (a Steam Deck's microSD card is /run/media/<card> itself). home: the user's home folder; its last part is the user name.
+        public static List<string> LinuxMounts(IFinderFs fs, string home)
+        {
+            var o = new List<string>();
+            string user = string.IsNullOrEmpty(home) ? "" : ReflexPaths.LabelOf(home.TrimEnd('/'));
+            void Each(string dir) { if (fs.DirExists(dir)) foreach (var d in fs.SubDirs(dir).OrderBy(x => x, StringComparer.Ordinal)) { string m = dir + "/" + ReflexPaths.LabelOf(d); if (!o.Contains(m)) o.Add(m); } }
+            if (fs.DirExists("/run/media"))
+                foreach (var d in fs.SubDirs("/run/media").OrderBy(x => x, StringComparer.Ordinal))
+                {
+                    string name = ReflexPaths.LabelOf(d);
+                    if (user.Length > 0 && name == user) Each("/run/media/" + name);
+                    else if (name.StartsWith("mmcblk", StringComparison.OrdinalIgnoreCase)) o.Add("/run/media/" + name);
+                }
+            if (user.Length > 0) Each("/media/" + user);
+            Each("/mnt");
+            return o;
+        }
+
         /// Installs on macOS: Windows bottles of CrossOver / Whisky / Heroic (their drive_c's Steam, THQ and Games folders), Steam for macOS's
         /// libraries (the game itself is Windows-only, but a library can hold a copy), ~/Games. home: the user's home folder ("/Users/x").
+        /// Linux: Steam's own folders (the package's, Flatpak's, Snap's) and every library their libraryfolders.vdf names (Proton installs
+        /// the game into steamapps/common like any other), libraries on the drives under /run/media, /media and /mnt, and the Wine prefixes
+        /// of Wine itself, Bottles and Heroic.
         public static List<FoundInstall> FindPosix(string home, IFinderFs fs, Func<string, bool> isInstall)
         {
             var found = new List<FoundInstall>(); var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -292,7 +314,18 @@ namespace Reflex.Port.Content
                 foreach (var l in ReflexPaths.SteamLibraries(fs.ReadText(lib + "/steamapps/libraryfolders.vdf"))) if (l.StartsWith("/", StringComparison.Ordinal)) Library(l, depth + 1);
             }
             Library(home + "/Library/Application Support/Steam", 0);
+            // Linux. ~/.steam/steam and ~/.steam/root are usually links to ~/.local/share/Steam: used only when that folder is not there,
+            // so one install is not listed under two paths.
+            bool nativeSteam = fs.DirExists(home + "/.local/share/Steam/steamapps");
+            foreach (var st in new[] { "/.local/share/Steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam", "/.var/app/com.valvesoftware.Steam/data/Steam", "/snap/steam/common/.local/share/Steam" })
+                if (fs.DirExists(home + st + "/steamapps")) Library(home + st, 0);
+            if (!nativeSteam) foreach (var st in new[] { "/.steam/steam", "/.steam/root", "/.steam/debian-installation" }) if (fs.DirExists(home + st + "/steamapps")) { Library(home + st, 0); break; }
+            foreach (var m in LinuxMounts(fs, home))
+                foreach (var lib in new[] { m, m + "/SteamLibrary" }) if (fs.DirExists(lib + "/steamapps")) Library(lib, 0);
             var bottles = new List<string>();
+            if (fs.DirExists(home + "/.wine/drive_c")) bottles.Add(home + "/.wine/drive_c");
+            foreach (var b in new[] { home + "/.local/share/bottles/bottles", home + "/.var/app/com.usebottles.bottles/data/bottles/bottles" })
+                if (fs.DirExists(b)) foreach (var x in fs.SubDirs(b)) bottles.Add(x.Replace('\\', '/').TrimEnd('/') + "/drive_c");
             foreach (var b in new[] { home + "/Library/Application Support/CrossOver/Bottles", home + "/Library/Containers/com.isaacmarovitz.Whisky/Bottles", home + "/Games/Heroic/Prefixes/default" })
                 if (fs.DirExists(b)) foreach (var x in fs.SubDirs(b)) bottles.Add(x.Replace('\\', '/').TrimEnd('/') + "/drive_c");
             foreach (var c in bottles)

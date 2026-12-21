@@ -1,0 +1,9 @@
+# the files tests/unleashed_music/build.sh compiles beside Program.cs, after ../untamed_convert/foundation.txt and ../untamed_convert/check/sources.txt
+# the game soundtracks: the installer, AliveMusic (its ffmpeg runner and Ogg length check), the music pool's Pool / Scan / Classify
+Unity/Reflex/Assets/Scripts/Content/ReflexGameMusic.cs
+Unity/Reflex/Assets/Scripts/Content/AliveImport/AliveMusic.cs
+Unity/Reflex/Assets/Scripts/Content/ReflexSongLibrary.cs
+# the Unleashed soundtrack
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnPak.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnleashedEngineSounds.cs
+Unity/Reflex/Assets/Scripts/Content/UnleashedImport/UnleashedMusic.cs

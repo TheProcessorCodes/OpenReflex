@@ -53,7 +53,7 @@ namespace Reflex.Port.OpenFrontEnd
             if (!RxChampWeekend.Active) { Debug.Log("[ChampWeekend] no weekend: back to the menu"); ToMenu(); return false; }
             if (RxChampWeekend.Finished) { FinishWeekend(); return false; }
             var ev = OpenContent.Find(RxChampWeekend.EventKey);
-            string location = RxChampWeekend.Location ?? ev?.Location;
+            string location = RxChampWeekend.Location ?? ev?.ev?.location;   // (the level the session loads: a custom track's slot level, not its "@<id>")
             if (!rt || string.IsNullOrEmpty(location) || !RxChampWeekend.Arm(location)) { Debug.LogWarning("[ChampWeekend] the next stage could not be armed: back to the menu"); QuitWeekend(); return false; }
             int next = RxChampWeekend.Stage;
             Debug.Log("[ChampWeekend] next stage: " + RxChampWeekend.StageLabel(next) + " (" + RxChampWeekend.StageFormat(next) + ") at " + location);

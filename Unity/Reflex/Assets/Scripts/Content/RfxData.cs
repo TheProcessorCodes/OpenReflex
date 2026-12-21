@@ -28,6 +28,10 @@ namespace Reflex.Port.Content
     internal static class Rfx
     {
         internal static void Check(bool ok, string detail) { if (!ok) throw new InvalidDataException("Unsupported or damaged Reflex data: " + detail); }
+        /// The largest resource read (stored or decoded): the core's limit (core/src/fmt_lzx.c). It was 64 MB, below the 85.3 MB DISP of an
+        /// imported Untamed national with a 4,096 heightfield (Copper Valley, Pine Lakes, Split Oak A / B), whose terrain then lost its
+        /// height map in the client (no per-pixel normal, no static shadow) while the core read it.
+        internal const long MaxResourceBytes = 256L << 20;
         internal static int I32(byte[] b, int p) { Check(p >= 0 && p <= b.Length - 4, "file range"); return BitConverter.ToInt32(b, p); }
         internal static uint U32(byte[] b, int p) { Check(p >= 0 && p <= b.Length - 4, "file range"); return BitConverter.ToUInt32(b, p); }
         internal static float F32(byte[] b, int p) { Check(p >= 0 && p <= b.Length - 4, "file range"); return BitConverter.ToSingle(b, p); }
@@ -82,7 +86,7 @@ namespace Reflex.Port.Content
                 // the community's track tools (Mods/Tracks) write the resource's whole size in the final u32 (the game's files: the last
                 // chunk's): a size no chunk can hold is the total, the last chunk holds the rest (core/src/fmt_lzx.c the same)
                 if (end == limit && last > capacity && last > output.Length && last - output.Length <= capacity) size = (int)(last - output.Length);
-                Check(output.Length + size <= 64L << 20, "LZX output");
+                Check(output.Length + size <= MaxResourceBytes, "LZX output");
                 if (packed == capacity) { output.Write(data, p, Math.Min(size, packed)); p = end; continue; }   // a stored chunk
                 var decoder = new LzxDecoder(17); long before = output.Length;
                 while (p < end - 5 || p < end && !Zeros(data, p, end - p))
@@ -233,6 +237,12 @@ namespace Reflex.Port.Content
                 if (file == null || !RxFiles.Exists(file)) { _dbs[name] = null; return null; }
                 d = new Database { name = name, baseName = baseName, dir = dir, mod = nameSpace != null, extracted = extracted };
                 var root = Bxml(RxFiles.ReadAllBytes(file));
+                string assetSource = root.S("assetSource");
+                if (assetSource != null) {
+                    Check(assetSource.Length > 0 && assetSource.Length <= 128, "invalid assetSource");
+                    foreach (char c in assetSource) Check(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_', "invalid assetSource");
+                    d.baseName = assetSource;
+                }
                 foreach (var pn in root.All())
                 {
                     if (pn.tag != "Package") continue;
@@ -278,14 +288,14 @@ namespace Reflex.Port.Content
                 {
                     long length = RxFiles.Length(file);
                     Check(length >= 0, "extracted asset missing: " + file);
-                    Check(length <= 64 << 20, "extracted asset size");
+                    Check(length <= MaxResourceBytes, "extracted asset size");
                     return RxFiles.ReadAllBytes(file);
                 }
                 return ReadPackaged(a, package, cancel);
             }
             byte[] ReadPackaged(Asset a, string path, CancellationToken cancel)
             {
-                Check(a.size >= 0 && a.size <= 64 << 20, "asset size");
+                Check(a.size >= 0 && a.size <= MaxResourceBytes, "asset size");
                 byte[] raw = new byte[a.size];
                 if (!File.Exists(path))
                 {   // a package in an archive (a .rxtrack: RxFiles)
@@ -297,7 +307,7 @@ namespace Reflex.Port.Content
                 }
                 lock (_files)
                 {
-                    if (!_files.TryGetValue(path, out var fs)) _files[path] = fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+                    if (!_files.TryGetValue(path, out var fs)) _files[path] = fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16);   // (Delete: an import may replace it, LibraryFiles)
                     Check(a.offset >= 0 && a.offset + a.size <= fs.Length, "asset outside its package file");
                     fs.Position = a.offset;
                     int got = 0; while (got < raw.Length) { int n = fs.Read(raw, got, raw.Length - got); Check(n > 0, "truncated package file"); got += n; }
@@ -444,6 +454,7 @@ namespace Reflex.Port.Content
             public Vector2[] uv0, uv1;
             public Color32[] colors;       // D3DCOLOR (usage 10) when declared (scenery vertex colours; alpha = vertex alpha), else null
             public Vector3[] tangents;     // FLOAT3 tangents (usage 6) when declared, else null
+            public float[] tangentW;       // a .rxmod mesh's tangent handedness (-1: a mirrored UV island) when it has one (RxModBikes.ParseMesh), else null: every w is 1
             public int[] bones;      // 4 per vertex: node indices of the model (through the bone palette), -1 unused
             public float[] weights;  // 4 per vertex
             public int[] strip;
@@ -704,8 +715,28 @@ namespace Reflex.Port.Content
                 for (int l = 0; l < t.mips.Count; l++) { int lw = Math.Max(1, w >> l), lh = Math.Max(1, h >> l); FlipBlocks(t.mips[l], lw, lh, false); t.mips[l] = DecodeBlocks(t.mips[l], lw, lh, Dxt1); }
                 t.raw = false; t.format = TextureFormat.RGBA32; t.alpha = true;
             }
-            if (t.raw && (w % 4 != 0 || h % 4 != 0)) return null;
+            // block data goes to the GPU only when every level can be turned upside down as blocks: the first level's size a multiple
+            // of 4 (the GPU's rule), and no level over 4 texels tall whose height is not a multiple of 4 (its last block row is partly
+            // filled: swapped to the top, every row of the level moved up by the missing ones; 34 textures of the game, e.g. the 60 x 100
+            // SpotLightTrailer_LightBeams from its 30 x 50 level, NAT_ST_Rut_Rock 1024 x 768 at 8 x 6). Any other is decoded, every level.
+            if (t.raw && !FlipsAsBlocks(w, h, t.mips.Count))
+            {
+                for (int l = 0; l < t.mips.Count; l++)
+                {
+                    int lw = Math.Max(1, w >> l), lh = Math.Max(1, h >> l);
+                    FlipBlocks(t.mips[l], lw, lh, fmt == Dxt5);   // (back to the file's row order: the flip is its own inverse)
+                    t.mips[l] = DecodeBlocks(t.mips[l], lw, lh, fmt);
+                }
+                t.raw = false; t.format = TextureFormat.RGBA32;
+            }
             return t;
+        }
+
+        static bool FlipsAsBlocks(int w, int h, int levels)
+        {
+            if (w % 4 != 0 || h % 4 != 0) return false;
+            for (int l = 1; l < levels; l++) { int lh = Math.Max(1, h >> l); if (lh > 4 && lh % 4 != 0) return false; }
+            return true;
         }
 
         static bool PunchThrough(byte[] d)

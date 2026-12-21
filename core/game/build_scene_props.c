@@ -18,8 +18,42 @@
 #include "phys_body.h"
 #include "world_misc.h"
 #include "crt.h"
+#include "phys_coll_grid.h"
+#include "build_collis.h"
+#include "map_scale.h"
+#include "../src/fmt_modtrack.h"
+#include <stdio.h>
 
 static void fatal(const char* what, uint32_t a) { fprintf(stderr, "rxcore: scene props: %s %08x\n", what, a); abort(); }
+
+/* PORT ADDITION (imported levels, fmt_modtrack_prop_box): the half extents of the movable bale whose body is being made (set by
+ * rx_physics_entity_vf5 around rx_physics_entity_create_body, NULL otherwise). Its body is the donor's stock tuff block's with the box
+ * of the bale's own size: the mass and inertia of that box (rx_phys_prop_record_init) and a shape of its own (prop_box_shape). */
+static const float* prop_box;
+
+/* the shape of a movable bale: a new (unshared) copy of the donor's composite (GL_HayBale_Double_COL: one box child), its child box
+ * given the bale's half extents (as the kind 11 loader classifies them, rx_collis_box_fill) and centred on the body (the donor's child
+ * sits a few thousandths of a foot off it), and taken off the shape list's sharing (+0x18 / +0x1c: no later lookup of the donor's
+ * handles finds it). 0: the shape is not the composite of one box (the donor's own shape is kept). */
+static int prop_box_shape(rx_addr s, const float h[3]) {
+    if (!s || U32(s, 8) != 0x8000 || U32(s, 0x30) - U32(s, 0x2c) != 4) return 0;
+    rx_addr child = U32(U32(s, 0x2c), 0);
+    if (!child || U32(child, 8) != 4) return 0;
+    rx_addr g = rx_crt_aligned_malloc(0x60, 16);
+    if (!g) return 0;
+    const float h4[4] = { h[0], h[1], h[2], F32(child, 0x2c) };
+    rx_collis_box_fill(g, h4);
+    for (uint32_t k = 0; k < 16; k += 4) SU32(child, 0x20 + k, U32(g, 0x50 + k));    /* rx_shape_static_box_construct's fields */
+    SU32(child, 0x30, U32(g, 0x40));
+    for (uint32_t k = 0; k < 0x30; k += 4) SU32(child, 0x40 + k, U32(g, 0x10 + k));
+    rx_crt_aligned_free(g);
+    for (uint32_t k = 0; k < 16; k += 4) {
+        if (U32(s, 0x5c)) SU32(U32(s, 0x5c), k, 0);
+        if (U32(s, 0x74)) SU32(U32(s, 0x74), k, 0);
+    }
+    SU32(s, 0x18, 0); SU32(s, 0x1c, 0);
+    return 1;
+}
 
 /* ---------------------------------------------------------------------------------------------------------------------------
  * the physics object (rigid body) of a prop */
@@ -81,6 +115,8 @@ rx_addr rx_phys_prop_record_init(rx_addr r, rx_addr e) {
     for (uint32_t k = 0; k < 16; k += 4) { SU32(r, 0x50 + k, U32(Q, k)); SU32(r, 0x70 + k, U32(Q, k)); }
     uint32_t a3[3] = { CTR, EXT, RAD };
     scene_vcall(e + 0x90, 0x18, 3, a3);                         /* IRenderable::vf6: the model's box */
+    /* an imported level's movable bale: the mass and inertia of its own box (prop_box), the donor block's density */
+    if (prop_box) { SF32(EXT, 0, prop_box[0]); SF32(EXT, 4, prop_box[1]); SF32(EXT, 8, prop_box[2]); }
     float density = F32(U32(r, 0x20), 0x40);
     rx_phys_prop_mass_inertia(r, EXT, density);
     RX_FRAME_LEAVE(F, 0x90);
@@ -108,9 +144,33 @@ RX_FUNCTION(0x00774740, rx_phys_keyed_vector_push)
 
 /* 007738e0 (EAX = the keyed objects' vector (world + 0x1994), stack record; RET 4): the record pushed, its box inserted into the
  * vector's broadphase (00774120), and the record's tracking entry {+4 world, +8 index} pointed at the new slot */
+/* KEYED CAP (port addition, w-keyedcap, phys_coll_grid.h): the keyed vector is reserved for 2,000 records; a push past its capacity
+ * reallocates it (the records move), but the world's active kinematic list (+0x19d8, count +0x19d4) and its contact-handler list
+ * (+0xcc00) hold record addresses (rx_world_keyed_record_moved keeps them right for a swap, not for a move of the whole block). On the
+ * growable world (a custom track's event world) those addresses are moved with the block. Never reached under the capacity. */
+static void keyed_rebase(rx_addr vec, rx_addr old_first, rx_addr old_last) {
+    const rx_addr world = U32(vec, 0x1c), nf = U32(vec, 0xc);
+    if (!world) return;
+    uint32_t moved = 0;
+    for (int32_t i = 0; i < I32(world, 0x19d4); i++) {
+        const rx_addr p = U32(world, 0x19d8 + 4u * (uint32_t)i);
+        if (p >= old_first && p < old_last) { SU32(world, 0x19d8 + 4u * (uint32_t)i, p - old_first + nf); moved++; }
+    }
+    const rx_addr h = world + 0xcc00;
+    for (rx_addr q = U32(h, 0xc); q < U32(h, 0x10); q += 4) {
+        const rx_addr p = U32(q, 0);
+        if (p >= old_first && p < old_last) { SU32(q, 0, p - old_first + nf); moved++; }
+    }
+    fprintf(stderr, "rxcore: KEYED CAP: keyed records moved to a block of %u (%u list entries re-pointed)\n",
+            (U32(vec, 0x14) - nf) / 0xe0, moved);
+}
+
 void rx_phys_keyed_push(rx_addr vec, rx_addr rec) {
     int32_t idx = (int32_t)(U32(vec, 0x10) - U32(vec, 0xc)) / 0xe0;
+    const rx_addr old_first = U32(vec, 0xc), old_last = U32(vec, 0x10);
     rx_phys_keyed_vector_push(vec, rec);
+    if (old_first && U32(vec, 0xc) != old_first && U32(vec, 0x18) && phys_grid_is_growable(U32(U32(vec, 0x18), 0x30)))
+        keyed_rebase(vec, old_first, old_last);
     rx_phys_dynamic_insert(vec, (uint32_t)idx);
     uint32_t w = U32(vec, 0x1c);
     rx_addr t = U32(rec, 0x30);
@@ -149,7 +209,10 @@ rx_addr rx_phys_prop_object_create(rx_addr h1, rx_addr h2, rx_addr world, rx_add
     rx_addr t = rx_reflex_aligned_alloc(0xc);
     if (t) { SU32(t, 0, 0); SU32(t, 4, world); SU32(t, 8, (uint32_t)idx); }
     SU32(rec, 0x30, t);
-    rx_shape_handle_for(tmp, h1, h2, 1);
+    /* an imported level's movable bale (prop_box): a shape of its own, not the donor block's shared one */
+    const int own = prop_box && h1 == h2;
+    rx_shape_handle_for(tmp, h1, h2, own ? 0 : 1);
+    if (own && !prop_box_shape(U32(tmp, 4), prop_box)) fprintf(stderr, "rxcore: imported bale: the donor block's shape is not one box; kept\n");
     rx_addr cur = U32(rec, 0x2c), s = U32(tmp, 4);
     if (s != cur) {
         shape_release(cur, "00769670: shape destructor not ported");
@@ -270,7 +333,21 @@ uint32_t rx_physics_entity_vf5(rx_addr e, uint32_t reader) {
     scene_copy_words(e + 0xc0, e + 0x30, 16);
     SU16(e, 0xb0, (U16(e, 0xb0) & 0xffef) | 8);
     rx_addr world = rx_phys_world_of_scene(U32(e, 0x10));
+    /* an imported level's movable bale with a box of its own (RXPR v2, fmt_modtrack_prop_box): its size at the level's MAP SCALE */
+    const struct fmt_entity* rs = rx_scene_rs();
+    float box[3];
+    if (rs && rs->id >= 0x7e000000u && fmt_modtrack_props() && !strcmp(rs->type, "PhysicsRSData") && fmt_modtrack_prop_box(rs->id, box)) {
+        const float k = rx_ms_load();
+        for (int i = 0; i < 3; i++) box[i] *= k;
+        prop_box = box;
+    }
     rx_physics_entity_create_body(e, world);
+    if (prop_box && rs->id == 0x7e000000u) {
+        const rx_addr body = rx_world_physics_handle_body(U32(e, 0x158));
+        fprintf(stderr, "rxcore: imported bales: the first box %.2f x %.2f x %.2f ft, mass %.1f (density %.3f)\n", 2 * box[0], 2 * box[1],
+                2 * box[2], F32(body, 0), F32(U32(body, 0x20), 0x40));
+    }
+    prop_box = NULL;
     return 0;
 }
 RX_FUNCTION(0x0041c8a0, rx_physics_entity_vf5)

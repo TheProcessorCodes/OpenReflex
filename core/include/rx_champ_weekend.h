@@ -131,6 +131,7 @@ typedef struct rx_champ_clock {
     int32_t extra_laps;       /* the laps after the clock */
     int32_t num_laps;         /* the race's lap total now (RX_CHAMP_TIMED_LAPS while the clock runs) */
     float expired_at, flag_at;   /* the activity clock at the expiry / the flag (0 before) */
+    float hold_until;            /* after the flag: the activity clock at which the riders still on track are finished (0 before) */
 } rx_champ_clock;
 
 /* A new weekend of `discipline` (no session needed). 0 ok, 1 bad argument / unsupported discipline. */
@@ -147,6 +148,9 @@ RX_API int rx_champ_weekend_set_timing(rx_champ_weekend* w, int32_t stage, int32
 RX_API int rx_champ_weekend_split(int32_t field, int32_t* to_main, int32_t* lcq_last, int32_t* lcq_to_main);
 /* The running stage's clock (any time between frames; timed 0 when the session runs no timed stage). 0 ok, 1 bad argument. */
 RX_API int rx_session_champ_clock(struct rx_session* s, rx_champ_clock* out);
+/* (PORT ADDITION) The weekend's PRACTICE after its clock: the local rider's practice ends now (finished with its laps, its best lap
+ * kept): a rider standing still. 1 ended now, 0 not (no practice, the clock still runs, already finished). */
+RX_API int rx_session_champ_practice_end(struct rx_session* s);
 /* At the stage's end (the activity in WindDown / Post, or every driver finished): its places into the weekend, the points, the next
  * stage the local rider rides; `finished` after the last. */
 RX_API int rx_session_champ_stage_record(struct rx_session* s, rx_champ_weekend* w);

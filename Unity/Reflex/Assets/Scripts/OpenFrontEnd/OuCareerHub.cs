@@ -247,7 +247,7 @@ namespace Reflex.Port.OpenFrontEnd
                 if (trophy) { var t = OuUi.Div("oc-event-trophy", tags); t.style.backgroundImage = trophy; t.pickingMode = PickingMode.Ignore; }
                 row.SetEnabled(Navigable(choice));
                 var scroll = list; var e = ev;
-                row.RegisterCallback<FocusInEvent>(_ => { if (cur != e.Tier.Index) SetTier(e.Tier.Index, true); scroll.ScrollTo(row); ShowEvent(e); });
+                row.RegisterCallback<FocusInEvent>(_ => { if (cur != e.Tier.Index) SetTier(e.Tier.Index, true); OuUi.ScrollToFocused(scroll, row); ShowEvent(e); });
                 foreach (var l in row.Query<Label>().ToList()) l.enableRichText = false;
             }
             if (tier.Events.Count == 0) OuUi.Text("", "oc-empty", list.contentContainer);
@@ -330,7 +330,7 @@ namespace Reflex.Port.OpenFrontEnd
             {
                 int i = n++;
                 Action click = i == 1 ? back : i == 3 ? (Action)DoQuickView : null;
-                if (click == null) { e.pickingMode = PickingMode.Ignore; continue; }
+                if (click == null) continue;   // (OuUi.Clickable: a click presses its key)
                 e.pickingMode = PickingMode.Position; e.AddToClassList("oc-legend-click"); if (i == 3) e.name = "career-legend-vehicles";
                 e.RegisterCallback<ClickEvent>(ev => { if (ev.button != 0) return; OuSound.Play("Back"); click(); });
             }

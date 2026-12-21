@@ -54,6 +54,9 @@ namespace Reflex.Port.Options
             menu.ShowOptions(tab);
         }
 
+        public void FocusReport() => menu.FocusReport();
+        public void FocusRow(string name, int index) => menu.FocusRow(name, index);
+
         /// The SCREEN ADJUSTMENT page on its own (the first-run welcome): CONTINUE / Back close the pages.
         public void ShowScreenAdjustment(Action closed)
         {
@@ -65,6 +68,8 @@ namespace Reflex.Port.Options
         {
             if (!IsOpen) return;
             IsOpen = false;
+            var (row, index) = menu.FocusedRow();
+            ReflexOptions.NoteClosed(menu.Tab, row, index);   // (the remembered page and row: ReflexOptions.OpenRemembered)
             menu.Closing();
             layer.Clear(); hints.Clear();
             Root.style.display = DisplayStyle.None;

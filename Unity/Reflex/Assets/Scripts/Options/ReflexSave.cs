@@ -611,7 +611,7 @@ namespace Reflex.Port.Options
                     Process.Start("/usr/bin/open", File.Exists(path) ? $"-R \"{path}\"" : $"\"{path}\"");
                 else if (Application.platform == RuntimePlatform.WindowsPlayer || Application.platform == RuntimePlatform.WindowsEditor)
                     Process.Start("explorer.exe", File.Exists(path) ? $"/select,\"{path.Replace('/', '\\')}\"" : $"\"{path.Replace('/', '\\')}\"");
-                else Application.OpenURL("file://" + (File.Exists(path) ? Path.GetDirectoryName(path) : path));
+                else Application.OpenURL(new Uri(File.Exists(path) ? Path.GetDirectoryName(path) : path).AbsoluteUri);   // (Linux: the desktop's file manager; escaped, a path may hold spaces)
             }
             catch (Exception e) { Debug.LogWarning("[Save] reveal: " + e.Message); }
         }

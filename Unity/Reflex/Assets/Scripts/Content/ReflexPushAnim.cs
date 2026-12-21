@@ -149,6 +149,8 @@ namespace Reflex.Port.Content
         /// but not applied: as decoded it is the identity with isolated keys of 180 degrees about y (0, 1, 0, 0) and 22.5 degree rolls (keys 25,
         /// 43-46, 47-56, 187 of PushBike2_BIKE), which spun and tipped the bike for a few frames mid-walk (the lead's "glitching around"; the
         /// per-frame motion log showed 45-degree yaw steps); the pushed bike stays upright and on its heading.
+        /// (Found later, issue 93: these keys are packed quaternions, a u16 half angle and a 3 x int16 axis, not four components; this reader still
+        /// takes them as four. ReflexStuntAnim.VehicleClip reads them as the game does.)
         public Matrix4x4 Frame(float t)
         {
             int i = Key(posT, t, out float f);

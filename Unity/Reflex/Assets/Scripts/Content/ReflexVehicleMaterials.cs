@@ -25,6 +25,8 @@ namespace Reflex.Port.Content
             public int mipFilter = 2;            // D3DTEXF: 1 point, 2 linear
             public int magFilter = 2, minFilter = 2, maxAniso = 1;   // D3DSAMP_MAGFILTER 5 / MINFILTER 6 (3 anisotropic) / MAXANISOTROPY 10
             public float mipBias;                // D3DSAMP_MIPMAPLODBIAS 8
+            /// The diffuse map of a motocross rim (Template_MX_Wheel_Fnl): RawTexture mends its lip (VehicleCatalog.RimLip).
+            public bool rimMap;
             public Rfx.Asset asset;              // null: the texture is not in the install
             /// A texture made at run time in place of the install's (a .rxmod bike's own maps, Content/RxModBikes.cs): RawTexture returns it.
             public Texture2D external;
@@ -130,6 +132,11 @@ namespace Reflex.Port.Content
                 def.textures[i].asset = FindTexture(p, def.textures[i].name);
                 ReplacePlaceholder(def, def.textures[i]);
             }
+            if (string.Equals(def.pixelShader, RimProgram, StringComparison.OrdinalIgnoreCase))
+            {
+                int d = ReflexMaterialClasses.DiffuseSlot(def);
+                if (d >= 0) def.textures[d].rimMap = true;
+            }
             materials[key] = def;
             return def;
         }
@@ -164,6 +171,76 @@ namespace Reflex.Port.Content
             t.asset = twin; t.name = twin.name;
             Debug.Log($"Reflex material {def.Key}: {a.name} is the original's DEFAULT placeholder; its twin {twin.package.database.name}/{twin.package.name}/{twin.name} is bound");
         }
+
+        /// The motocross rims' program: its diffuse map is the rim template (RimLip).
+        internal const string RimProgram = "Template_MX_Wheel_Fnl";
+        /// How far (0..1, the mean of |R|, |G|, |B| between a row's mean colour and its mirror row's) a rim map's two lips may differ before
+        /// RimLip mends the odd one. The original's maps: the sound ones 0.01 .. 0.04, the faulty ones 0.20 .. 0.22.
+        const float RimLipTolerance = 0.08f;
+
+        /// A rim map whose two lips differ (issue #54: "a silver white wall" on the left of the front wheel and the right of the rear).
+        /// Every motocross rim map of the original is one template (MX_Rim_Hub, MX_Rim_Stock, the Excel colours, their HR twins): the top
+        /// half of the image (D3D rows 0 .. h/2) is the rim's profile across, from one flange's lip (row 0) to the other's (row h/2 - 1),
+        /// mirror-symmetric about its middle (the stock maps match row for row); the bottom half is the hub. The tyre models map the outer
+        /// face of the front rim's left flange (and of the rear's right one: the rear rim is the front one turned round) onto the rows
+        /// just above h/2, the other flange onto the rows at the top. Most Excel colours were painted over the stock silver map short of
+        /// that edge: their first h/32 or so rows above h/2 are still the stock map's silver lip (the same bytes as MX_Rim_Hub's) while
+        /// the top rows have the colour's own lip, so one flange of each wheel has a silver ring the other has not (MX_Rim_Excel_Black_Black,
+        /// _Black_Gold, _Black_Silver, _Gold_Gold and their HR twins). The game shows the fault too; with MATERIALS: ENHANCED's metal and
+        /// the level's reflections it reads as a white wall on the rim. A wheel mod (a database mod repainting these maps) can carry it too.
+        /// The mend: when the h/32 rows at the two lips differ by more than RimLipTolerance (each row against its mirror row), the lip
+        /// further from the rest of the profile (the rows between, as a mean colour) is replaced by the other lip, mirrored: h/16 rows,
+        /// in every level. Null: the map needs nothing (or is not such a map: too small, not DXT / ARGB). The levels come back decoded
+        /// (RGBA, Unity row order), as many as the file holds whole; report says what was done.
+        internal static LevelTexture RimLip(string name, byte[] b, out string report)
+        {
+            report = null;
+            int fmt = ReflexTex.D3dFormat(b);
+            if (fmt != 0x31545844 && fmt != 0x33545844 && fmt != 0x35545844 && fmt != ReflexTex.A8R8G8B8 && fmt != ReflexTex.X8R8G8B8) return null;
+            var top = ReflexTex.DecodeExactRgba(b, 0, out int w, out int h);
+            if (top == null || w < 4 || h < 32) return null;
+            int half = h / 2, probe = h / 32, band = h / 16;
+            Vector3 lip = Vector3.zero, mirror = Vector3.zero, body = Vector3.zero; float diff = 0;
+            for (int k = 0; k < probe; k++)
+            {
+                Vector3 a = RowColour(top, w, half - 1 - k), m = RowColour(top, w, k);
+                diff += Distance(a, m); lip += a; mirror += m;
+            }
+            diff /= probe; lip /= probe; mirror /= probe;
+            for (int y = band; y < half - band; y++) body += RowColour(top, w, y);
+            body /= half - 2 * band;
+            if (diff <= RimLipTolerance) return null;
+            bool mendLower = Distance(lip, body) >= Distance(mirror, body);   // (the lip above the hub is the odd one: it takes the top's)
+            var t = new LevelTexture { name = name, width = w, height = h, d3dFormat = fmt, format = TextureFormat.RGBA32, alpha = true };
+            int levels = Rfx.I32(b, 40);
+            for (int l = 0; l < levels; l++)
+            {
+                int lw = w, lh = h;
+                var px = l == 0 ? top : ReflexTex.DecodeExactRgba(b, l, out lw, out lh);
+                if (px == null) break;   // (a level the file does not hold whole: the chain ends before it)
+                int lhalf = lh / 2, lb = Math.Min(Math.Max(1, lh / 16), lhalf / 2), row = lw * 4;
+                for (int k = 0; k < lb; k++)
+                {
+                    int lower = lhalf - 1 - k;
+                    if (mendLower) Buffer.BlockCopy(px, k * row, px, lower * row, row); else Buffer.BlockCopy(px, lower * row, px, k * row, row);
+                }
+                t.mips.Add(ReflexTex.FlipRows(px, lw, lh, 4));
+            }
+            static string C(Vector3 c) => $"({c.x:F2}, {c.y:F2}, {c.z:F2})";
+            report = $"its lips differ by {diff:F2} (rows {half - probe} .. {half - 1} {C(lip)}, rows 0 .. {probe - 1} {C(mirror)}, the profile between {C(body)}): "
+                   + (mendLower ? "the lip above the hub" : "the top lip") + $" takes the other's, mirrored ({band} rows), in {t.mips.Count} levels";
+            return t;
+        }
+
+        /// The mean colour (0..1) of a row of RGBA bytes.
+        static Vector3 RowColour(byte[] px, int w, int y)
+        {
+            long r = 0, g = 0, bl = 0; int at = y * w * 4;
+            for (int x = 0; x < w; x++, at += 4) { r += px[at]; g += px[at + 1]; bl += px[at + 2]; }
+            return new Vector3(r, g, bl) / (255f * w);
+        }
+
+        static float Distance(Vector3 a, Vector3 b) => (Math.Abs(a.x - b.x) + Math.Abs(a.y - b.y) + Math.Abs(a.z - b.z)) / 3f;
 
         public IEnumerable<string> MaterialNames(string db, string pkg)
         {
@@ -209,6 +286,7 @@ namespace Reflex.Port.Content
             foreach (var t in textureCache.Values) if (t) UnityEngine.Object.Destroy(t);
             textureCache.Clear(); textureFailed.Clear();
             lock (rawCache) { foreach (var t in rawCache.Values) if (t) UnityEngine.Object.Destroy(t); rawCache.Clear(); rawFailed.Clear(); }
+            lock (rimBase) rimBase.Clear();
         }
 
         /// The texture a material samples, decoded from the install once per wrap / filter / colour-space combination
@@ -226,6 +304,7 @@ namespace Reflex.Port.Content
                 if (!tex) throw new InvalidDataException("an unsupported texture format");
                 tex.wrapModeU = Wrap(t.addrU); tex.wrapModeV = Wrap(t.addrV);
                 tex.filterMode = t.mipFilter >= 2 ? FilterMode.Trilinear : FilterMode.Bilinear;   // MIPFILTER point / linear
+                Rendering.ReflexTextureFiltering.Register(tex);
                 textureCache[key] = tex;
                 return tex;
             }
@@ -284,7 +363,119 @@ namespace Reflex.Port.Content
         public UnityEngine.Material Build(VehicleMaterialDef d, string label, Color? tint = null, Rfx.Package stickers = null)
         {
             using var perf = Reflex.Port.Platform.ReflexMenuPerf.Measure("material made");   // (its textures read and decoded with it)
-            return ReflexObjectShading.Build(this, d, label, stickers);
+            var m = ReflexObjectShading.Build(this, d, label, stickers);
+            // a motocross rim (Template_MX_Wheel_Fnl): its diffuse map is what a CUSTOM rim colour repaints (RimColors, RimTinted)
+            if (m && d != null && string.Equals(d.pixelShader, RimProgram, StringComparison.OrdinalIgnoreCase))
+            {
+                // (only the motocross wheel sets' maps, MX_Wheels / HR_MX_Wheels and a wheel mod's: the rim-profile-over-hub template RimLip reads)
+                int slot = ReflexMaterialClasses.DiffuseSlot(d);
+                var map = slot >= 0 ? d.textures[slot].asset : null;
+                if (map != null && map.package.database.name.EndsWith("MX_Wheels", StringComparison.OrdinalIgnoreCase))
+                    lock (rimMaterials) { rimMaterials.Remove(m); rimMaterials.Add(m, new RimSlot { slot = slot, tex = d.textures[slot], catalog = this }); }
+            }
+            return m;
+        }
+
+        // ------------------------------------------------------------------------------------------- CUSTOM rim colours (issue #50)
+
+        /// A rim material's diffuse slot (its _Tex<slot>) and the map the game binds there.
+        internal sealed class RimSlot { public int slot; public VehicleMaterialDef.Tex tex; public VehicleCatalog catalog; public Texture2D live; }
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UnityEngine.Material, RimSlot> rimMaterials = new System.Runtime.CompilerServices.ConditionalWeakTable<UnityEngine.Material, RimSlot>();
+        /// The rim slot of a built material (null: not a motocross rim's).
+        internal static RimSlot RimOf(UnityEngine.Material m) { if (!m) return null; lock (rimMaterials) return rimMaterials.TryGetValue(m, out var r) ? r : null; }
+
+        /// A rim map decoded once (RGBA levels, Unity row order, the lip mended as RawTexture mends it) with the mean brightness of its rim
+        /// profile (the D3D top half: Unity rows h/2 .. h, the lips left out).
+        static readonly Dictionary<string, (LevelTexture lt, float body)> rimBase = new Dictionary<string, (LevelTexture, float)>(StringComparer.OrdinalIgnoreCase);
+
+        (LevelTexture lt, float body) RimBase(VehicleMaterialDef.Tex t)
+        {
+            string key = t.asset.package.database.name + "/" + t.asset.package.name + "/" + t.asset.name;
+            lock (rimBase) if (rimBase.TryGetValue(key, out var hit)) return hit;
+            var b = install.Read(t.asset);
+            var lt = RimLip(t.asset.name, b, out _);
+            if (lt == null)
+            {
+                int fmt = ReflexTex.D3dFormat(b);
+                if (fmt != 0x31545844 && fmt != 0x33545844 && fmt != 0x35545844 && fmt != ReflexTex.A8R8G8B8 && fmt != ReflexTex.X8R8G8B8) return (null, 0);
+                int levels = Rfx.I32(b, 40);
+                for (int l = 0; l < levels; l++)
+                {
+                    var px = ReflexTex.DecodeExactRgba(b, l, out int lw, out int lh);
+                    if (px == null) break;
+                    if (lt == null) lt = new LevelTexture { name = t.asset.name, width = lw, height = lh, d3dFormat = fmt, format = TextureFormat.RGBA32, alpha = true };
+                    lt.mips.Add(ReflexTex.FlipRows(px, lw, lh, 4));
+                }
+                if (lt == null) return (null, 0);
+            }
+            int w = lt.width, h = lt.height, band = Math.Max(1, h / 16);
+            var top = lt.mips[0]; double sum = 0; long n = 0;
+            for (int y = h / 2 + band; y < h - band; y++)
+                for (int x = 0, at = y * w * 4; x < w; x++, at += 4) { sum += Luma(top, at); n++; }
+            float body = n > 0 ? (float)(sum / n) : 0.5f;
+            lock (rimBase) rimBase[key] = (lt, body);
+            return (lt, body);
+        }
+
+        /// The mean colour (0..1) of a rim map's profile (the picker's starting colour), null: the map cannot be read.
+        public float[] RimMean(VehicleMaterialDef.Tex t)
+        {
+            if (t?.asset == null) return null;
+            try
+            {
+                var (lt, _) = RimBase(t); if (lt == null) return null;
+                int w = lt.width, h = lt.height, band = Math.Max(1, h / 16); var top = lt.mips[0]; double r = 0, g = 0, b = 0; long n = 0;
+                for (int y = h / 2 + band; y < h - band; y++)
+                    for (int x = 0, at = y * w * 4; x < w; x++, at += 4) { r += top[at]; g += top[at + 1]; b += top[at + 2]; n++; }
+                return n == 0 ? null : new[] { (float)(r / n / 255), (float)(g / n / 255), (float)(b / n / 255) };
+            }
+            catch (Exception e) when (e is IOException || e is InvalidDataException || e is ArgumentException) { return null; }
+        }
+
+        static float Luma(byte[] px, int at) => (0.299f * px[at] + 0.587f * px[at + 1] + 0.114f * px[at + 2]) / 255f;
+
+        /// A rim map in a CUSTOM colour: the rim profile (the map's D3D top half; the hub half below stays the wheel set's) keeps its own
+        /// shading - each texel's brightness against the profile's mean, so the machined lines, the lips and the shadows stay - in the
+        /// colour (raw 0..1, as the program reads its maps). keep: cached (a bike's build); else a texture of its own the caller frees (the
+        /// garage picker's live steps). Null: the map cannot be read.
+        public Texture2D RimTinted(VehicleMaterialDef.Tex t, float[] rgb, bool keep)
+        {
+            if (t?.asset == null || rgb == null || rgb.Length < 3) return null;
+            string key = t.asset.package.database.name + "/" + t.asset.package.name + "/" + t.asset.name + "|" + t.addrU + "," + t.addrV + "," + t.mipFilter + "|tint:" + RimColors.Hex(rgb);
+            if (keep) lock (rawCache) { if (rawCache.TryGetValue(key, out var c) && c is Texture2D ct && ct) return ct; }
+            try
+            {
+                var (lt, body) = RimBase(t);
+                if (lt == null) return null;
+                float inv = 1f / Mathf.Max(body, 0.04f), cr = rgb[0] * 255f, cg = rgb[1] * 255f, cb = rgb[2] * 255f;
+                var o = new LevelTexture { name = t.asset.name + " #" + RimColors.Hex(rgb), width = lt.width, height = lt.height, d3dFormat = lt.d3dFormat, format = TextureFormat.RGBA32, alpha = lt.alpha };
+                int lw = lt.width, lh = lt.height;
+                foreach (var src in lt.mips)
+                {
+                    var px = (byte[])src.Clone();
+                    for (int y = lh / 2; y < lh; y++)
+                        for (int x = 0, at = y * lw * 4; x < lw; x++, at += 4)
+                        {
+                            float s = Mathf.Min(Luma(src, at) * inv, 1.3f);
+                            px[at] = (byte)Mathf.Clamp(Mathf.RoundToInt(cr * s), 0, 255);
+                            px[at + 1] = (byte)Mathf.Clamp(Mathf.RoundToInt(cg * s), 0, 255);
+                            px[at + 2] = (byte)Mathf.Clamp(Mathf.RoundToInt(cb * s), 0, 255);
+                        }
+                    o.mips.Add(px);
+                    lw = Math.Max(1, lw / 2); lh = Math.Max(1, lh / 2);
+                }
+                var filter = t.mipFilter >= 2 ? FilterMode.Trilinear : (t.minFilter <= 1 && t.magFilter <= 1) ? FilterMode.Point : FilterMode.Bilinear;
+                var tex = ReflexTex.ToTexture(o, Wrap(t.addrU), Wrap(t.addrV), filter, t.minFilter == 3 ? Math.Max(1, t.maxAniso) : 1, t.asset.package.database.name);
+                if (!tex) return null;
+                tex.mipMapBias = t.mipBias;
+                if (keep) { Rendering.ReflexTextureFiltering.Register(tex); lock (rawCache) rawCache[key] = tex; }
+                return tex;
+            }
+            catch (Exception e) when (e is IOException || e is InvalidDataException || e is ArgumentException)
+            {
+                Debug.LogWarning($"Reflex rim map {key}: {e.Message}");
+                return null;
+            }
         }
 
         // ------------------------------------------------------------------------------------------- raw textures (Reflex/Vehicle)
@@ -299,20 +490,36 @@ namespace Reflex.Port.Content
         public Texture2D RawTexture(VehicleMaterialDef.Tex t)
         {
             if (t != null && t.external) return t.external;
-            if (t?.asset == null) return null;
-            string key = t.asset.package.database.name + "/" + t.asset.package.name + "/" + t.asset.name + "|" + t.addrU + "," + t.addrV + "," + t.magFilter + "," + t.minFilter + "," + t.mipFilter + "," + t.maxAniso + "," + t.mipBias;
+            if (t?.asset == null)
+            {   // (a slot whose texture no package of the vehicle holds: said once, by name)
+                if (t != null && !string.IsNullOrEmpty(t.name))
+                {
+                    bool first; lock (rawCache) first = rawFailed.Add("missing|" + t.name);
+                    if (first) Debug.LogWarning($"Reflex texture {t.name}: not found in the vehicle's packages (its material slot is drawn without it)");
+                }
+                return null;
+            }
+            string key = t.asset.package.database.name + "/" + t.asset.package.name + "/" + t.asset.name + "|" + t.addrU + "," + t.addrV + "," + t.magFilter + "," + t.minFilter + "," + t.mipFilter + "," + t.maxAniso + "," + t.mipBias
+                       + (t.rimMap ? "|rim" : "");
             lock (rawCache) { if (rawCache.TryGetValue(key, out var c) && c is Texture2D ct && ct) return ct; if (rawFailed.Contains(key)) return null; }
             try
             {
                 var bytes = install.Read(t.asset);
-                LevelTexture lt;
-                try { lt = ReflexTex.Parse(t.asset.name, bytes); }
-                catch (ArgumentException) { lt = ReflexTex.Parse(t.asset.name, PadShortLevels(bytes)); }
+                LevelTexture lt = null;
+                if (t.rimMap)
+                {
+                    lt = RimLip(t.asset.name, bytes, out string mended);
+                    if (lt != null) Debug.Log($"Reflex rim map {t.asset.package.database.name}/{t.asset.package.name}/{t.asset.name}: {mended}");
+                }
+                if (lt == null)
+                    try { lt = ReflexTex.Parse(t.asset.name, bytes); }
+                    catch (ArgumentException) { lt = ReflexTex.Parse(t.asset.name, PadShortLevels(bytes)); }
                 if (lt == null || lt.cube) throw new InvalidDataException("an unsupported texture format");
                 var filter = t.mipFilter >= 2 ? FilterMode.Trilinear : (t.minFilter <= 1 && t.magFilter <= 1) ? FilterMode.Point : FilterMode.Bilinear;
                 var tex = ReflexTex.ToTexture(lt, Wrap(t.addrU), Wrap(t.addrV), filter, t.minFilter == 3 ? Math.Max(1, t.maxAniso) : 1, t.asset.package.database.name);
                 if (!tex) throw new InvalidDataException("no texture");
                 tex.mipMapBias = t.mipBias;
+                Rendering.ReflexTextureFiltering.Register(tex);
                 lock (rawCache) rawCache[key] = tex;
                 return tex;
             }

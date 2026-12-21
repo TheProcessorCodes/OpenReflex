@@ -17,6 +17,10 @@
 // sfx.cfg (optional): engine { scl, min_distance, pos { x y z }, max_rpm, idlethrottle, blend_exp, limiter { wav, volume } } plus starter /
 // gearbox / brakes / tyres, which name MX Bikes' base files (not in the packs: not used). Without sfx.cfg: max_rpm = MaxValue, the
 // limiter = the folder's *limiter*.wav at 0.8, blend_exp 1.5, idlethrottle 0, min_distance 3.
+// An imported MX vs ATV Untamed four-wheeler's engine (UntamedEngineSets: a set.json "model": "mix", rpm-layered loops) is the same
+// kind of thing and is turned into an EnginePack (MixPack): one layer, every loop with its volume AND its pitch keyed over the rpm (Untamed
+// gives each key its own playback rate instead of MX Bikes' AutoPitch), the recordings the disc's MP3 streams (decoded by Unity in
+// OriginalWorld/EnginePackPlayer).
 // pack.ini (optional, ours): name = ..., author = ... for the menus; trim = a multiplier of the pack's level (default 1) on top of the
 // loudness the player measures (EnginePackPlayer: every pack plays at the original engine's A-weighted level); gain = w-enginepacks' own
 // calibration (a multiplier of EnginePackPlayer.MixGain), used only if the measurement fails.
@@ -37,17 +41,21 @@ namespace Reflex.Port.Content
             public string wav;                 // the resolved file ("" = missing)
             public float[] value = new float[0], volume = new float[0];
             public float refPitch = 1f, minPitch = 0f, maxPitch = 4f;
-            public float VolumeAt(float n)
+            public float[] pitchValue, pitch;  // a pitch table over the normalized rpm (an Untamed mix loop's keys); null: AutoPitch
+            public int streamSamples;          // an MP3 recording's length in samples (the decoder's padding is cut to it); 0 a WAV
+            public float VolumeAt(float n) => Lerp(value, volume, n, 0f);
+            static float Lerp(float[] x, float[] y, float n, float none)
             {
-                int k = value.Length;
-                if (k == 0) return 0f;
-                if (n <= value[0]) return volume[0];
+                int k = x.Length;
+                if (k == 0) return none;
+                if (n <= x[0]) return y[0];
                 for (int i = 1; i < k; i++)
-                    if (n <= value[i]) { float d = value[i] - value[i - 1]; float t = d > 0f ? (n - value[i - 1]) / d : 1f; return volume[i - 1] + (volume[i] - volume[i - 1]) * t; }
-                return volume[k - 1];
+                    if (n <= x[i]) { float d = x[i] - x[i - 1]; float t = d > 0f ? (n - x[i - 1]) / d : 1f; return y[i - 1] + (y[i] - y[i - 1]) * t; }
+                return y[k - 1];
             }
             public float PitchAt(float n, bool autoPitch)
             {
+                if (pitch != null && pitchValue != null && pitch.Length == pitchValue.Length && pitch.Length > 0) return Lerp(pitchValue, pitch, n, 1f);
                 if (!autoPitch || refPitch <= 0f) return 1f;
                 return Mathf.Clamp(n / refPitch, minPitch, maxPitch);
             }
@@ -61,13 +69,19 @@ namespace Reflex.Port.Content
         public readonly List<Sample>[] layers = { new List<Sample>(), new List<Sample>() };   // 0 on throttle, 1 off throttle
         public string limiterWav = ""; public float limiterVolume = 0.8f;
         public readonly List<string> warnings = new List<string>();
+        /// An imported MX vs ATV Unleashed engine set (UnleashedEngineSets): not a sound layer pack; EnginePackPlayer runs Unleashed's own
+        /// state machine on its recordings (OriginalWorld/UnleashedEngineAudio.cs). null: an MX Bikes pack.
+        public UnleashedEngineSet unleashed;
         public string Title => string.IsNullOrEmpty(author) ? name : name + " · " + author;
 
+        /// An Untamed mix engine's own idle (its MinRPM over its MaxRPM); -1: IdleNorm as below.
+        public float idleNorm = -1f;
         /// The normalized rpm the pack idles at: the off-throttle layer's first sample's recording rpm (else the on layer's).
         public float IdleNorm
         {
             get
             {
+                if (idleNorm > 0f) return Mathf.Clamp(idleNorm, 0.02f, 0.6f);
                 foreach (var l in new[] { layers[1], layers[0] }) if (l.Count > 0 && l[0].refPitch > 0f) return Mathf.Clamp(l[0].refPitch, 0.02f, 0.6f);
                 return 0.18f;
             }
@@ -78,7 +92,6 @@ namespace Reflex.Port.Content
     {
         public const string Original = "";             // the choice "Original" (the game's own engine event)
         public const string KeyPrefix = "EngineSound.Model.";
-        public const string DefaultKey = "EngineSound.Default";
 
         static List<EnginePack> s_packs;
         static readonly object s_lock = new object();
@@ -119,13 +132,29 @@ namespace Reflex.Port.Content
 
         /// Every pack found (cached; Refresh rescans).
         public static List<EnginePack> All { get { lock (s_lock) { if (s_packs == null) s_packs = Scan(); return s_packs; } } }
-        public static void Refresh() { lock (s_lock) s_packs = null; }
+        public static void Refresh() { lock (s_lock) s_packs = null; lock (s_resolved) s_choices++; }
         public static EnginePack Find(string id)
         {
             if (string.IsNullOrEmpty(id)) return null;
+            if (id.StartsWith(UnleashedEngineSet.IdPrefix, StringComparison.OrdinalIgnoreCase)) return UnleashedPack(UnleashedEngineSets.Find(id));
+            if (id.StartsWith(UntamedEngineSet.IdPrefix, StringComparison.OrdinalIgnoreCase)) return MixPack(UntamedEngineSets.Find(id));
             var all = All;   // (a loop, not LINQ with a capturing lambda: the engine sound asks every frame for every rider, w-gcspikes)
             for (int i = 0; i < all.Count; i++) if (all[i].id == id) return all[i];
             return null;
+        }
+
+        static readonly Dictionary<UnleashedEngineSet, EnginePack> s_unleashed = new Dictionary<UnleashedEngineSet, EnginePack>();
+        /// The pack that stands for an imported Unleashed engine set (one per set object: a rescan makes new ones); null for null.
+        public static EnginePack UnleashedPack(UnleashedEngineSet set)
+        {
+            if (set == null) return null;
+            lock (s_unleashed)
+            {
+                if (s_unleashed.TryGetValue(set, out var p)) return p;
+                p = new EnginePack { id = set.id, name = set.Title, folder = set.folder, source = "unleashed", unleashed = set, trim = set.trim, minDistance = set.minDistance / 3.28084f, autoPitch = false };
+                s_unleashed[set] = p;
+                return p;
+            }
         }
 
         static List<EnginePack> Scan()
@@ -155,6 +184,40 @@ namespace Reflex.Port.Content
                 }
             }
             return packs;
+        }
+
+        // ------------------------------------------------------------------------------------------------ an Untamed mix engine
+        static readonly Dictionary<string, (UntamedEngineSet set, EnginePack pack)> s_mix = new Dictionary<string, (UntamedEngineSet, EnginePack)>(StringComparer.OrdinalIgnoreCase);
+        /// The EnginePack of an imported Untamed mix set (null: not a mix set). Made once per read of the set (UntamedEngineSets.Refresh
+        /// reads it again: a new pack, and a new bank of decoded samples in EnginePackPlayer).
+        ///   rpm         the pack's normalized rpm is the set's rpm over its MaxRPM (maxValue = maxRpm = MaxRPM); it idles at MinRPM (1000
+        ///               when the disc gives 0: the Rhino), so EnginePackPlayer maps the Reflex engine's idle .. max onto MinRPM .. MaxRPM
+        ///   loops       one layer, always on (idleThrottle 1: Untamed's mix has no on / off throttle layers); each loop's volume and pitch
+        ///               are its keys' (linear between keys, the end keys' value beyond them), its recording loops (EnginePackPlayer)
+        ///   no limiter  Untamed's mix has none (its PanicState is the water flooding sound)
+        public static EnginePack MixPack(UntamedEngineSet s)
+        {
+            if (s == null || !s.Mix || s.loops.Count == 0 || s.maxRpm <= 0) return null;
+            lock (s_mix)
+            {
+                if (s_mix.TryGetValue(s.id, out var c) && ReferenceEquals(c.set, s)) return c.pack;
+                float max = s.maxRpm, idle = s.minRpm > 0 ? s.minRpm : Mathf.Min(1000f, max * 0.12f);
+                var p = new EnginePack
+                {
+                    id = s.id, name = s.Title, author = "MX vs ATV Untamed", folder = s.folder, source = "untamed", maxValue = max, maxRpm = max,
+                    idleThrottle = 1f, blendExp = 1f, minDistance = 3f, autoPitch = false, trim = s.trim, idleNorm = idle / max,
+                };
+                foreach (var l in s.loops)
+                    p.layers[0].Add(new EnginePack.Sample
+                    {
+                        wav = Path.Combine(s.folder, l.file), streamSamples = l.samples,
+                        value = l.rpm.Select(r => r / max).ToArray(), volume = (float[])l.volume.Clone(),
+                        pitchValue = l.rpm.Select(r => r / max).ToArray(), pitch = (float[])l.pitch.Clone(),
+                        refPitch = l.baseRpm > 0 ? l.baseRpm / max : 1f,
+                    });
+                s_mix[s.id] = (s, p);
+                return p;
+            }
         }
 
         // ------------------------------------------------------------------------------------------------ the files
@@ -246,33 +309,141 @@ namespace Reflex.Port.Content
         }
 
         // ------------------------------------------------------------------------------------------------ the per-bike choice
-        /// The pack chosen for a vehicle model (VehicleModelId; the garage's ENGINE SOUND), else the default (OPTIONS), else Original.
-        public static string ChoiceFor(int vehicleModelId)
+        // A choice is a string: "" Original, "mod:..." / "builtin:..." an MX Bikes pack, "alive:<PROJECT>" an imported MX vs ATV Alive engine
+        // set (AliveEngineSets, played by OriginalWorld/AliveEngineAudio), "unleashed:<SET>" an imported MX vs ATV Unleashed engine set
+        // (UnleashedEngineSets: PackFor gives its EnginePack, whose player runs Unleashed's state machine, OriginalWorld/UnleashedEngineAudio),
+        // "untamed:<SET>" an imported MX vs ATV Untamed engine set (UntamedEngineSets): a bike's or the ATV's (UntamedSetFor; played by
+        // OriginalWorld/UntamedEngineAudio), or a four-wheeler's loop mix (PackFor: MixPack, played by EnginePackPlayer).
+        // Which one a model plays (core/plan/ALIVE_ENGINE_SOUNDS.md section 6):
+        //   1. while a bike mod is active on the model (BikeMods.ChoiceFor, the garage's TEST RIDE first): its own choice EngineSound.Mod.<modId>,
+        //      so two mods on one Reflex slot (two imported Alive bikes) keep their own engines;
+        //   2. an imported Alive bike (mod "AliveBikes/alive-<aliveId>-...") without one: its own Alive set (AliveEngineSets.ForAliveVehicle);
+        //   3. the model's choice EngineSound.Model.<id>;
+        //   4. else Original (there is no game-wide default: a vehicle plays what the garage gives it).
+        // Resolved once per model and cached until a choice, a bike mod, the TEST RIDE, the packs or the Alive sets change: PackFor / AliveSetFor
+        // run every game frame for every rider (no allocation, w-gcspikes).
+        // Any vehicle takes any choice: the garage's spinner lists every choice on every vehicle, trucks and buggies included.
+        public const string ModKeyPrefix = "EngineSound.Mod.";
+
+        sealed class Resolved
         {
-            string v = Options.ReflexSave.GetString(ModelKey(vehicleModelId), null);
-            if (v == null) v = Options.ReflexSave.GetString(DefaultKey, Original);
-            return v ?? Original;
+            public int choices = -1, bikes, sets, unleashedSets, untamedSets, rideModel; public string rideMod;
+            public string mod = "", key = "", choice = Original; public bool own, bikesOwn;
+            public int factory = -1;   // ReflexVehicles.Factories index of the model (-1 unknown: treated as a bike)
+            public AliveEngineSet ownSet, aliveSet; public EnginePack pack; public UntamedEngineSet untamedSet;
         }
-        // the save keys by model, made once (ChoiceFor runs every frame for every rider)
-        static readonly Dictionary<int, string> s_modelKeys = new Dictionary<int, string>();
-        static string ModelKey(int vehicleModelId)
+
+        static int FactoryOf(int model)
         {
-            lock (s_modelKeys)
+            try { return ReflexVehicles.FactoryOfModel(model); }
+            catch (Exception e) { Debug.LogWarning("[EngineSounds] vehicle type of model " + model + ": " + e.Message); return -1; }
+        }
+        /// TEST ONLY (ReflexReplay.SaveProbe, REFLEX_REPLAY_PACK): a choice every model without its own plays (never saved; null: none).
+        public static string ProbeChoice;
+        static readonly Dictionary<int, Resolved> s_resolved = new Dictionary<int, Resolved>();
+        static int s_choices;   // bumped by every change of an EngineSound.* key and by Refresh
+        static bool s_hooked;
+
+        static Resolved Resolve(int model)
+        {
+            lock (s_resolved)
             {
-                if (!s_modelKeys.TryGetValue(vehicleModelId, out var k)) s_modelKeys[vehicleModelId] = k = KeyPrefix + vehicleModelId;
-                return k;
+                if (!s_hooked) { s_hooked = true; Options.ReflexSave.Changed += k => { if (k != null && k.StartsWith("EngineSound.", StringComparison.Ordinal)) lock (s_resolved) s_choices++; }; }
+                if (!s_resolved.TryGetValue(model, out var r)) s_resolved[model] = r = new Resolved();
+                if (r.choices == s_choices && r.bikes == BikeMods.Version && r.sets == AliveEngineSets.Version && r.unleashedSets == UnleashedEngineSets.Version && r.untamedSets == UntamedEngineSets.Version && r.rideModel == BikeMods.RideModel && ReferenceEquals(r.rideMod, BikeMods.RideMod)) return r;
+                r.choices = s_choices; r.bikes = BikeMods.Version; r.sets = AliveEngineSets.Version; r.unleashedSets = UnleashedEngineSets.Version; r.untamedSets = UntamedEngineSets.Version; r.rideModel = BikeMods.RideModel; r.rideMod = BikeMods.RideMod;
+                r.mod = ActiveMod(model);
+                r.key = r.mod.Length > 0 ? ModKeyPrefix + r.mod : KeyPrefix + model;
+                r.factory = FactoryOf(model);
+                r.ownSet = ReflexVehicles.IsMachineFactory(r.factory) ? null : AliveEngineSets.ForAliveVehicle(AliveIdOf(PaintedMod(r.mod, model)));
+                string v = null; r.own = r.bikesOwn = false;
+                if (r.mod.Length > 0 && Options.ReflexSave.TryGetString(r.key, out v)) r.own = true;
+                else if (r.ownSet != null) { v = r.ownSet.id; r.bikesOwn = true; }
+                else if (Options.ReflexSave.TryGetString(KeyPrefix + model, out v)) r.own = true;
+                else v = ProbeChoice ?? Original;
+                r.choice = v ?? Original;
+                r.pack = Find(r.choice);
+                r.aliveSet = r.choice.StartsWith(AliveEngineSets.IdPrefix, StringComparison.OrdinalIgnoreCase) ? AliveEngineSets.Find(r.choice) : null;
+                r.untamedSet = UntamedEngineSets.Find(r.choice);
+                if (r.untamedSet != null && r.untamedSet.Mix) r.untamedSet = null;   // (a mix engine is r.pack: EnginePackPlayer plays it)
+                return r;
             }
         }
-        /// Whether the model has its own choice (else it follows the default).
-        public static bool HasOwnChoice(int vehicleModelId) => Options.ReflexSave.Has(KeyPrefix + vehicleModelId);
-        public static void SetChoice(int vehicleModelId, string packId) { Options.ReflexSave.SetString(KeyPrefix + vehicleModelId, packId ?? Original); Options.ReflexSave.Save(); }
-        public static string DefaultChoice { get => Options.ReflexSave.GetString(DefaultKey, Original); set { Options.ReflexSave.SetString(DefaultKey, value ?? Original); Options.ReflexSave.Save(); } }
-        /// The pack to play for a model (null = the original engine): a chosen pack that is not installed any more plays the original.
-        public static EnginePack PackFor(int vehicleModelId) => vehicleModelId < 0 ? null : Find(ChoiceFor(vehicleModelId));
-        /// "ORIGINAL" or the pack's title.
-        public static string Title(string id) { var p = Find(id); return p == null ? "ORIGINAL" : p.Title.ToUpperInvariant(); }
-        /// The choices in menu order: Original, then every pack.
-        public static List<string> Choices() { var l = new List<string> { Original }; l.AddRange(All.Select(p => p.id)); return l; }
+        /// The bike mod in effect on a model: the garage's TEST RIDE of it, else its saved choice ("" the original bike).
+        public static string ActiveMod(int vehicleModelId)
+        {
+            if (vehicleModelId < 0) return Original;
+            if (vehicleModelId == BikeMods.RideModel && BikeMods.RideMod != null && (BikeMods.RideMod.Length == 0 || BikeMods.Find(BikeMods.RideMod) != null)) return BikeMods.RideMod;
+            return BikeMods.ChoiceFor(vehicleModelId) ?? Original;
+        }
+        /// The bike mod whose bike a mod puts on a model: a skin mod's painted bike's mod (an imported Alive bike under a skin keeps its own
+        /// Alive set), else the mod itself.
+        static string PaintedMod(string modId, int model)
+        {
+            var m = BikeMods.Find(modId);
+            if (m?.rx == null || m.rx.type != "skins") return modId;
+            var b = m.rx.skins.FirstOrDefault(k => k.target != null && k.target.vehicleModelId == model)?.target;
+            return b == null ? modId : BikeMods.All.FirstOrDefault(x => ReferenceEquals(x.rx, b.mod))?.id ?? modId;
+        }
+        /// The Alive VehicleModel id of an imported Alive bike's mod id ("AliveBikes/alive-<id>-<label>", AliveImport.AliveBikeSource.Slug), -1 other.
+        public static int AliveIdOf(string modId)
+        {
+            string p = AliveImport.AliveBikes.Folder + "/alive-";
+            if (modId == null || !modId.StartsWith(p, StringComparison.OrdinalIgnoreCase)) return -1;
+            int i = p.Length, v = 0, n = 0;
+            for (; i < modId.Length && modId[i] >= '0' && modId[i] <= '9' && n < 9; i++, n++) v = v * 10 + (modId[i] - '0');
+            return n > 0 ? v : -1;
+        }
+
+        /// The choice a vehicle model plays (VehicleModelId; the garage's ENGINE SOUND), resolved as above.
+        public static string ChoiceFor(int vehicleModelId) => vehicleModelId < 0 ? Original : Resolve(vehicleModelId).choice;
+        /// Whether the model (or its active mod) has its own stored choice (else it follows the bike's own Alive set or the default).
+        public static bool HasOwnChoice(int vehicleModelId) => vehicleModelId >= 0 && Resolve(vehicleModelId).own;
+        /// The model plays its imported Alive bike's own set because nothing else is chosen ("BIKE'S OWN" in the menus).
+        public static bool IsBikesOwn(int vehicleModelId) => vehicleModelId >= 0 && Resolve(vehicleModelId).bikesOwn;
+        /// The installed Alive set of the model's active imported Alive bike, null: none.
+        public static AliveEngineSet OwnAliveSet(int vehicleModelId) => vehicleModelId < 0 ? null : Resolve(vehicleModelId).ownSet;
+        /// Stores a choice: per mod while a bike mod is active on the model, else per model.
+        public static void SetChoice(int vehicleModelId, string packId)
+        {
+            if (vehicleModelId < 0) return;
+            Options.ReflexSave.SetString(Resolve(vehicleModelId).key, packId ?? Original); Options.ReflexSave.Save();
+        }
+        /// Removes the model's (or its active mod's) own choice: it follows the bike's own Alive set or the default again.
+        public static void ClearChoice(int vehicleModelId)
+        {
+            if (vehicleModelId < 0) return;
+            string key = Resolve(vehicleModelId).key;
+            if (Options.ReflexSave.Has(key)) { Options.ReflexSave.Delete(key); Options.ReflexSave.Save(); }
+        }
+        /// The pack to play for a model: an MX Bikes pack, an Unleashed set or an Untamed mix engine (null = not a pack: the original engine
+        /// or an Alive / Untamed state set): a chosen pack that is not installed any more plays the original.
+        public static EnginePack PackFor(int vehicleModelId) => vehicleModelId < 0 ? null : Resolve(vehicleModelId).pack;
+        /// The Alive engine set to play for a model (null = none chosen, or the chosen set is not installed any more: the original engine).
+        public static AliveEngineSet AliveSetFor(int vehicleModelId) => vehicleModelId < 0 ? null : Resolve(vehicleModelId).aliveSet;
+        /// The Untamed engine set to play for a model (null = none chosen, or it is not installed any more: the original engine).
+        public static UntamedEngineSet UntamedSetFor(int vehicleModelId) => vehicleModelId < 0 ? null : Resolve(vehicleModelId).untamedSet;
+        /// "ORIGINAL", the pack's title or the Alive set's ("ALIVE 450F"); a choice that is not installed reads "ORIGINAL" (what plays).
+        public static string Title(string id)
+        {
+            if (id != null && id.StartsWith(AliveEngineSets.IdPrefix, StringComparison.OrdinalIgnoreCase)) { var s = AliveEngineSets.Find(id); return s == null ? "ORIGINAL" : s.Title; }
+            if (id != null && id.StartsWith(UntamedEngineSet.IdPrefix, StringComparison.OrdinalIgnoreCase)) { var s = UntamedEngineSets.Find(id); return s == null ? "ORIGINAL" : s.Title; }
+            var p = Find(id); return p == null ? "ORIGINAL" : p.Title.ToUpperInvariant();
+        }
+        /// The choices in menu order: Original, every pack, every installed Alive set, every installed Untamed set, then every installed Unleashed set.
+        public static List<string> Choices()
+        {
+            var l = new List<string> { Original }; l.AddRange(All.Select(p => p.id));
+            foreach (var s in AliveEngineSets.All) l.Add(s.id);
+            foreach (var s in UntamedEngineSets.All) l.Add(s.id);
+            foreach (var s in UnleashedEngineSets.All) l.Add(s.id);
+            return l;
+        }
+        /// The choices of one vehicle model (the garage's spinner): every choice, on every kind of vehicle.
+        public static List<string> ChoicesFor(int vehicleModelId) => Choices();
+        /// Whether another rider's engine pack may stand in on this model (false: a truck, buggy or UTV, which keeps its own engine unless
+        /// it has a choice of its own; OnlineRide's ghosts).
+        public static bool TakesChoice(int vehicleModelId) => vehicleModelId < 0 || !ReflexVehicles.IsMachineFactory(Resolve(vehicleModelId).factory);
     }
 
     /// RIFF WAVE reader: PCM 8 / 16 / 24 / 32-bit and IEEE float, any channel count (downmixed to mono for the 3D engine voices).

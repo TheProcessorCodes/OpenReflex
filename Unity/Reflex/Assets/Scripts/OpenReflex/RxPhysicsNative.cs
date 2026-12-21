@@ -40,6 +40,18 @@ namespace Reflex.Port.RxCore
         /// ... and the bike's own hierarchy rest locals ("<node> <16 floats>" lines; after VehiclePhysics for the model). Nodes read, < 0 error.
         public static int VehiclePhysicsNodes(IntPtr session, int model, string text) => vehicleNodes.Get()(session, model, Encoding.ASCII.GetBytes((text ?? "") + "\0"));
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int ClassEndFn();
+        static readonly RxNativeLoader.Fn<ClassEndFn> classEnd = new RxNativeLoader.Fn<ClassEndFn>("rx_vehicle_physics_class_end");
+        /// One past the last class id rx_session_vehicle_physics takes (the core's RX_VP_CLASS_END). A librxcore without the export is one
+        /// from before the machine classes (core/plan/UNTAMED_VEHICLES.md: 12 ux_trophy, 13 ux_buggy): 12, the Alive classes only. A class the
+        /// library does not know must not be passed: it refuses it with a session error, and the event then does not load.
+        public const int AliveClassEnd = 12;
+        public static int VehiclePhysicsClassEnd()
+        {
+            try { return classEnd.Get()(); }
+            catch (EntryPointNotFoundException) { return AliveClassEnd; }
+        }
+
         public static int VehiclePhysics(IntPtr session, int model, int cls, byte[] file, out string report)
         {
             var rep = new byte[512];
@@ -119,6 +131,11 @@ namespace Reflex.Port.RxCore
 
         /// The running event's config: set by the simulation when the core took it (values > 0), cleared at the next session's start.
         public static volatile bool EventActive;
+        /// (issue 157) The running event had a crash value (a "w" line, REFLEX SAVE included) at some point: its laps and runs are never
+        /// kept or posted and leave no ghost. Cleared at the next session's start; the core marks its laps the same way (lap mods 64).
+        public static volatile bool EventCrashes;
+        /// The config text has a crash value.
+        public static bool HasCrashes(string text) => !string.IsNullOrEmpty(text) && (text.StartsWith("w\t", StringComparison.Ordinal) || text.Contains("\nw\t"));
         /// The core's guard put a vehicle the config made diverge back on the file's values (the race badge says so).
         public static volatile bool EventRestored;
         public static volatile string EventName = "";

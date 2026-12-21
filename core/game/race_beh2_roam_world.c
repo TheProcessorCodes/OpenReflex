@@ -23,6 +23,8 @@
 #include "build_vehicle.h"
 #include "build_activity_freeride_run.h"
 #include "build_activity.h"
+#include "map_scale.h"
+#include "roam_course.h"
 
 void rx_waypoint_probe_reset(rx_addr probe, rx_addr origin);        /* 005166e0 (EAX = probe, ECX = origin) */
 void rx_waypoint_probe_advance(rx_addr probe, rx_addr direction);  /* 00516590 (ESI = probe; stack direction) */
@@ -187,7 +189,8 @@ void rx_roam_choose_area(rx_addr beh, rx_addr out) {
                                     oz = oz * inv;
                                 }
                                 const float level = fabsf(((oz + ox) * 0.0f) + oy);
-                                if (0.3f /* 0x931da4 */ > level) {
+                                /* MESH GROUND (port addition, issue #61): not a node the target test 0052f4a0 drops at once (roam_course.c) */
+                                if (0.3f /* 0x931da4 */ > level && rx_rc_choice_ok(beh, area, node)) {
                                     SU32(cand_area, slot, area);
                                     SU32(beh, 0x38 + slot, node);
                                     SF32(cand_dist, slot, dist2);
@@ -450,7 +453,13 @@ void rx_roam_arrived(rx_addr beh) {
         else holder = 0;
         rx_addr activity;
         RACE_CORE_CALL(1, activity = rx_activity_find_by_kind_area(holder + 0x21da0, type, U32(U32(beh, 0x10), 0x104)));
-        if (activity == 0) { RACE_FRAME_END(F); return; }
+        if (activity == 0) {
+            /* MESH GROUND (port addition, map_scale.h rx_ms_roam_wander): an imported Free Ride world has Untamed's activity areas as the
+             * roaming's goals but none of the activities, so a rider that has reached one (within the original's 100 units) picks
+             * another area and rides on (0052ed50, as the original does for a vehicle class the activity does not take) */
+            if (rx_ms_roam_wander() && near > target_dist2) RACE_CORE_CALL(1, (void)rx_behavior_roam_world_pick_area(beh));
+            RACE_FRAME_END(F); return;
+        }
         const rx_addr veh = RW_VEHICLE(beh);
         const rx_addr nearest = F + 0x20;
         RACE_CORE_CALL(3, rx_track_nearest_node_all(activity + 0x890, veh + 0x130, 0, veh + 0xc0, nearest));
@@ -488,6 +497,11 @@ void rx_roam_arrived(rx_addr beh) {
         const float d1 = F32(F, 0x84) - F32(veh, 0xc4);
         const float dist2 = (d0 * d0 + d2 * d2) + d1 * d1;
         if (!(near > dist2)) { RACE_FRAME_END(F); return; }
+        if (rx_ms_roam_wander()) {   /* MESH GROUND (port addition): no freestyle activity to ask for on an imported world: ride on to another area */
+            RACE_CORE_CALL(1, (void)rx_behavior_roam_world_pick_area(beh));
+            RACE_FRAME_END(F);
+            return;
+        }
         const rx_addr v2 = RW_VEHICLE(beh);
         if (!rx_roam_class_allowed(type, U32(v2, 0x194), U32(v2, 0x198))) {
             RACE_CORE_CALL(1, (void)rx_behavior_roam_world_pick_area(beh));
@@ -539,6 +553,8 @@ uint32_t rx_behavior_roam_world_update(rx_addr beh, float dt) {
     (void)dt;
     RACE_FRAME_EBP(F, 16, 0xc4, 3);
     if (U32(beh, 4) == 0) goto done;
+    rx_ms_mesh_ground_track_ensure(RW_TRACK(beh));   /* MESH GROUND (port addition): the roam line's nodes on the mesh ground, once */
+    rx_rc_tick(beh);   /* MESH GROUND (port addition, part I, roam_course.c): the course lines' laps and the stuck watchdog */
     const rx_addr probe_main = beh + 0x70, probe_left = beh + 0xb0, probe_right = beh + 0xf0;
     if (U32(beh, 0x88) == 0) rw_probe_advance(probe_main, RW_VEHICLE(beh) + 0x130);
     const rx_addr driver = RW_DRIVER(beh);
@@ -550,6 +566,7 @@ uint32_t rx_behavior_roam_world_update(rx_addr beh, float dt) {
         rx_addr node;
         RACE_CORE_CALL(1, node = rx_roam_follow(beh));
         if (node == 0) {
+            if (rx_rc_section_end(beh)) goto done;   /* MESH GROUND (port addition, part I): a lap ridden on round, or the course done */
             SF32(beh, 0x6c, F32(driver, 0x130) + F32(beh, 0x68));
             SU32(beh, 0x30, 0);
             SU32(beh, 0x34, 0);
@@ -570,6 +587,7 @@ uint32_t rx_behavior_roam_world_update(rx_addr beh, float dt) {
         rx_addr node;
         RACE_CORE_CALL(1, node = rx_roam_follow(beh));
         if (node != 0) goto done;
+        if (rx_rc_section_end(beh)) goto done;   /* MESH GROUND (port addition, part I) */
         SF32(beh, 0x6c, F32(RW_DRIVER(beh), 0x130) + F32(beh, 0x68));
         RACE_CORE_CALL(1, (void)rx_behavior_roam_world_pick_area(beh));
         SU32(beh, 0xc, 4);

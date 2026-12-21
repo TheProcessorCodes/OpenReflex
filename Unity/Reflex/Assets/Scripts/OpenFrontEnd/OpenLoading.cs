@@ -84,7 +84,9 @@ namespace Reflex.Port.OpenFrontEnd
             // the bar: the build's progress, else a slow fill while the scene and the cached world load
             float target = building ? _progress : Mathf.Clamp01(_age / 6f) * 0.9f;
             if (_fill != null) _fill.style.width = Length.Percent(Mathf.Clamp01(target) * 100f);
-            bool done = _runtime && (_runtime.Running || line.StartsWith("STOPPED") || _career && (_runtime.GateViewShown || _runtime.FailureMessage != null)) || !_runtime && _age > 20f;
+            // (a failure leaves too: the status label only follows the world's state while the debug overlay is shown, so "STOPPED" alone kept
+            // the loading screen over a world that had stopped, and over its error page, for good)
+            bool done = _runtime && (_runtime.Running || line.StartsWith("STOPPED") || _runtime.FailureMessage != null || _career && _runtime.GateViewShown) || !_runtime && _age > 20f;
             if (done && _fade < 0) _fade = 0;
             if (_fade >= 0)
             {

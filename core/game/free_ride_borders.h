@@ -25,7 +25,7 @@
  *     way out of deep water (a drowned rider is not respawned by anything else there);
  *   - no "ResetPlayer" trigger, except the deep-water ones (a trigger whose entity Name (+0x18) contains "Water": the original's way
  *     of taking a rider out of the sea on PX_Laguna / FMX_Dover; the water system's own drowning is untouched anyway);
- *   - no cannonball band: RuleCannonball never enters it for this player (no white-out, no put-back; a band already entered when the
+ *   - no cannonball band (but a mounted custom track's own: map_scale.h rx_ms_track_boundary, rx_frb_cannonball_for): RuleCannonball never enters it for this player (no white-out, no put-back; a band already entered when the
  *     option turns on is left as the original leaves it), and the camera does not treat it as a cannon;
  *   - the edge check becomes a fall net: only a vehicle that is past the base terrain's real edge (no margin) AND has been in the air
  *     for RX_FRB_FALL_TIME seconds (the player's airtime clock +0x10bc, updated just before the check) is reset, with the original's
@@ -67,6 +67,11 @@ static inline uint32_t rx_frb_for(rx_addr player) { (void)player; return 0; }
 #else
 static inline uint32_t rx_frb_for(rx_addr player) { return rx_frb_mode_value ? rx_frb_free_ride_human(player) : 0u; }
 #endif
+
+/* the cannonball band's gate (race_rules.c 0051a300, the camera's test in loop_player.c 0054c348): as rx_frb_for, but a mounted custom
+ * track's own cannonball spline (map_scale.h rx_ms_track_boundary, FREE RIDE TRACK BOUNDARY: the Untamed freestyle worlds' boundary)
+ * stays with the option on */
+uint32_t rx_frb_cannonball_for(rx_addr player);
 
 /* counters for the development tools (core/tools/freeride_borders.c): frames the zone test did not run, triggers skipped / kept, frames
  * the edge zone did not reset, fall-net resets started, frames in the cannonball band not entered */

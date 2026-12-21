@@ -119,6 +119,7 @@ namespace Reflex.Port.OpenFrontEnd
             OuUi.Text(OpenMotocardData.Text("STR_MOTOCARD", "MOTOCARD").ToUpperInvariant(), "mc-eyebrow", id).enableRichText = false;
             var row = OuUi.Div("mc-name-row", id);
             OuUi.Text("#" + OpenMotocardData.RiderNumber(p), "mc-number", row).enableRichText = false;
+            OuFlags.Add(row, Reflex.Port.Options.ReflexSettings.Nation, "mc-flag");
             OuUi.Text(OpenMotocardData.RiderName.ToUpperInvariant(), "mc-name", row).enableRichText = false;
             bool all = CoreGarageProfile.UnlockEverythingEnabled;
             OuUi.Text(all ? "UNLOCKED PROFILE  ·  YOUR EARNED CAREER STAYS SEPARATE" : "YOUR RIDER  ·  YOUR CAREER", "mc-note", id).enableRichText = false;
@@ -183,8 +184,9 @@ namespace Reflex.Port.OpenFrontEnd
             var edit = OuUi.Div("mc-edit", a);
             var jn = OcUi.Button(OpenMotocardData.Text("STR_CHANGE_RIDER_NAME", "JERSEY NAME").ToUpperInvariant(), "motocard-jersey-name", () => ShowGarage(GarageIdentity), edit, "oc-btn-quiet");
             var jr = OcUi.Button(OpenMotocardData.Text("STR_CHANGE_RIDER_NUMBER", "JERSEY NUMBER").ToUpperInvariant(), "motocard-jersey-number", () => ShowGarage(GarageIdentity), edit, "oc-btn-quiet");
-            jn.RegisterCallback<FocusInEvent>(_ => MotocardRemember(jn)); jr.RegisterCallback<FocusInEvent>(_ => MotocardRemember(jr));
-            OuWidgets.LinkColumn(new[] { jn, jr });
+            var na = OcUi.Button("NATION", "motocard-nation", () => ShowGarage(GarageNation), edit, "oc-btn-quiet");
+            jn.RegisterCallback<FocusInEvent>(_ => MotocardRemember(jn)); jr.RegisterCallback<FocusInEvent>(_ => MotocardRemember(jr)); na.RegisterCallback<FocusInEvent>(_ => MotocardRemember(na));
+            OuWidgets.LinkColumn(new[] { jn, jr, na });
 
             // RECENT ACHIEVEMENTS (the card's seven icons, here with their names; A opens the achievement)
             var b = Column(body, "mc-stats-b");
@@ -258,7 +260,7 @@ namespace Reflex.Port.OpenFrontEnd
                 var state = OuUi.Div("mc-hl-state", row); state.pickingMode = PickingMode.Ignore;
                 if (!string.IsNullOrEmpty(h.ProgressText)) OuUi.Text(h.ProgressText, "mc-hl-progress", state).enableRichText = false;
                 OcUi.Tag(state, h.unlocked ? "UNLOCKED" : "LOCKED", h.unlocked ? "orange" : null);
-                row.RegisterCallback<FocusInEvent>(_ => { scroll.ScrollTo(row); MotocardRemember(row); MotocardHighlightDetail(db, dtitle, hh); });
+                row.RegisterCallback<FocusInEvent>(_ => { OuUi.ScrollToFocused(scroll, row); MotocardRemember(row); MotocardHighlightDetail(db, dtitle, hh); });
                 rows.Add(row);
             }
             OuWidgets.LinkColumn(rows);
@@ -311,7 +313,7 @@ namespace Reflex.Port.OpenFrontEnd
                     row.name = "motocard-loc-" + i;
                     OuUi.Text(loc.name, "mc-loc-name", row).enableRichText = false;
                     OuUi.Text(recs.Count == 0 ? "NO RECORD" : recs[0].value, "mc-loc-best", row).enableRichText = false;
-                    row.RegisterCallback<FocusInEvent>(_ => { scroll.ScrollTo(row); MotocardRemember(row); motocardRecLocation = li; MotocardRecordBoard(rb, rtitle, p, type, loc); });
+                    row.RegisterCallback<FocusInEvent>(_ => { OuUi.ScrollToFocused(scroll, row); MotocardRemember(row); motocardRecLocation = li; MotocardRecordBoard(rb, rtitle, p, type, loc); });
                     rows.Add(row);
                 }
                 var chain = new List<VisualElement> { spinner }; chain.AddRange(rows);
@@ -375,7 +377,7 @@ namespace Reflex.Port.OpenFrontEnd
                 row.name = "motocard-trick-" + n++;
                 var img = Gesture(s.material, "mc-trick-img"); if (img != null) row.Add(img);
                 OuUi.Text(s.display, "mc-trick-name", row).enableRichText = false;
-                row.RegisterCallback<FocusInEvent>(_ => { scroll.ScrollTo(row); MotocardRemember(row); MotocardTrickDetail(detail, st); });
+                row.RegisterCallback<FocusInEvent>(_ => { OuUi.ScrollToFocused(scroll, row); MotocardRemember(row); MotocardTrickDetail(detail, st); });
                 rows.Add(row);
             }
             OuWidgets.LinkColumn(rows);

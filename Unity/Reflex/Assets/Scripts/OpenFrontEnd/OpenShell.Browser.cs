@@ -2,13 +2,15 @@
 // MxaMainMenu.Browser.cs, over Reflex's events (OpenContent: ReflexEvents with the original's names and pictures):
 //   header    the screen title, the RACE / FREE RIDE switch and the search field (/ or Tab, Square / X): every word typed must appear in
 //             the location's name or file name, the event type, the event key or "dlc"
-//   filters   (left) ALL EVENTS, FAVORITES (the starred locations' events), RECENT (the events started last), CUSTOM TRACKS (Mods/Tracks:
-//             Content/TrackMods.cs; always listed, empty it says how to install one, OPEN MODS FOLDER), DLC (when the install
-//             has DLC events), then the event types in the original's order (EventSelect.lua) with their counts. L1 / R1 (Q / E)
-//             step through the event types.
+//   filters   (left) ALL EVENTS, FAVORITES (the starred locations' events), RECENT (the events started last), then the games in release
+//             order (OpenContent.Game: MX Unleashed, MX vs ATV Unleashed, Untamed, Reflex, Alive; each when it has events), then CUSTOM TRACKS (Mods/Tracks:
+//             Content/TrackMods.cs; always listed, empty it says how to install one, OPEN MODS FOLDER), with their counts. No event-type
+//             filters: a game's events are listed under a heading per event type (its DLC and Reflex's restored levels included, badged), with
+//             jump chips over the list (SectionOf). L1 / R1 (Q / E) step through every filter of the list, wrapping.
 //   cards     (middle) the filter's events with their location pictures (PreviewIconId, loaded as they scroll into view, a few a
-//             frame), GRID or LIST, sorted in GAME ORDER, A-Z or FAVORITES FIRST. Focus selects a card (the keys / pad; the mouse
-//             selects on a click); Cross / Enter goes to the setup page; Triangle / Y (F) stars the location.
+//             frame), GRID or LIST, sorted in GAME ORDER, A-Z or FAVORITES FIRST inside each section (MX vs ATV Untamed: A-Z or FAVORITES
+//             ONLY); ALL EVENTS and FAVORITES under a heading per game. Focus selects a card (the keys / pad, or the mouse
+//             passing over it); Cross / Enter goes to the setup page; Triangle / Y (F) stars the location.
 //   preview   (right) the location's picture with its track map (MapIconId) in the corner, the event type and the location, the
 //             location's description, what the setup comes to and whether its world is built, SET UP EVENT (OpenShell.Setup.cs).
 // PRACTICE (OpenBrowse.Practice, w-lb-practice): the same page over the lap races only (National, Supercross,
@@ -29,15 +31,42 @@ namespace Reflex.Port.OpenFrontEnd
 
     public sealed partial class OpenShell
     {
-        const string BrowseAll = "*all", BrowseFavourites = "*fav", BrowseRecent = "*recent", BrowseDlc = "*dlc", BrowseAlive = "*alive", BrowseRestored = "*restored", BrowseCustom = OpenContent.CustomGroup;
+        const string BrowseAll = "*all", BrowseFavourites = "*fav", BrowseRecent = "*recent", BrowseCustom = OpenContent.CustomGroup, BrowseUntamed = OpenContent.UntamedGroup;
         static readonly string[] SortNames = { "GAME ORDER", "A – Z", "FAVORITES FIRST" };
+        /// The MX vs ATV Untamed filter's sorts (OpenHistory.UntamedSort): A – Z inside each section, or only the favourites (A – Z too).
+        static readonly string[] UntamedSortNames = { "A – Z", "FAVORITES ONLY" };
 
         sealed class BrowserCard
         {
             public OpenEvent ev;
             public VisualElement row, thumb, star;
             public bool thumbDone, visible = true;
+            /// The section heading the card is listed under (SectionOf), null in RECENT.
+            public VisualElement head;
+            public string section;
         }
+        /// A section of the card list: its key (kept as the filter's last chip), heading, jump chip and place in the list.
+        struct CardSectionInfo
+        {
+            public string key, name, chip; public int rank;
+            public CardSectionInfo(string key, string name, string chip, int rank) { this.key = key; this.name = name; this.chip = chip; this.rank = rank; }
+        }
+        /// The headings of the cards' sections, in list order.
+        readonly List<VisualElement> _cardHeads = new List<VisualElement>();
+        /// The jump chips under the toolbar, one per section heading (a web page's "#" links): outside the scroll view, so always in sight.
+        VisualElement _jumpRow;
+        readonly Dictionary<VisualElement, VisualElement> _jumpChips = new Dictionary<VisualElement, VisualElement>();
+        /// The section key of each heading (the chip the player was last on is kept by section: OpenHistory.ChipOf).
+        readonly Dictionary<VisualElement, string> _headSections = new Dictionary<VisualElement, string>();
+        VisualElement _jumpOn;
+        /// A chip chosen (or restored) holds while the list stays where it scrolled it: a list too short to scroll a later section's heading to
+        /// the top would otherwise light the scroll spy's own pick.
+        VisualElement _jumpPin; float _jumpPinTop;
+        /// The remembered chip to restore once the list is laid out (FillCards), re-applied for a few frames while the cards settle; nothing is
+        /// saved meanwhile.
+        VisualElement _jumpPending; int _jumpPendingFrames;
+        /// The page was just entered from outside the browser (FillCards restores the remembered chip then, and on a change of filter).
+        bool _browserEntering;
 
         bool _freeRide;
         bool _practice;   // PRACTICE: the lap races, launched as practice sessions (OpenBrowse.Practice)
@@ -49,6 +78,7 @@ namespace Reflex.Port.OpenFrontEnd
         readonly Dictionary<string, VisualElement> _filterItems = new Dictionary<string, VisualElement>();
         readonly Dictionary<string, Label> _filterCounts = new Dictionary<string, Label>();
         VisualElement _modsChip;   // OPEN MODS FOLDER (the CUSTOM TRACKS filter)
+        VisualElement _challengesChip;   // CHALLENGES (Free Ride; not on the MX vs ATV Untamed filter)
         VisualElement _filterList, _tools, _empty, _searchRow, _favToggle, _sortChip, _viewChip, _trackList, _preview, _previewMap, _previewBody, _setupNext, _lastTrackItem;
         ScrollView _gridScroll, _filterScroll;
         TextField _search;
@@ -62,17 +92,16 @@ namespace Reflex.Port.OpenFrontEnd
         public bool Practice => _practice;
         /// The browser's mode now (RACE, FREE RIDE or PRACTICE).
         public OpenBrowse BrowseMode => _practice ? OpenBrowse.Practice : _freeRide ? OpenBrowse.FreeRide : OpenBrowse.Race;
-        /// PRACTICE lists an event: a lap race (RxPracticeMode.LapRace: National, Supercross, Terracross, Powercross, UTV Moto), not a challenge.
-        public static bool PracticeEvent(OpenEvent e) => e?.ev != null && !e.freeRide && Reflex.Port.RxCore.RxPracticeMode.LapRace(e.activity) && string.IsNullOrEmpty(e.ev.spec.activation);
+        /// PRACTICE lists an event: a lap race (RxPracticeMode.LapRace: National, Supercross, Terracross, Powercross, UTV Moto) or (waypoint-practice)
+        /// a waypoint race (RxPracticeMode.Waypoint: its run, restarted in place), not a challenge.
+        public static bool PracticeEvent(OpenEvent e) => e?.ev != null && !e.freeRide && Reflex.Port.RxCore.RxPracticeMode.Practiced(e.activity) && string.IsNullOrEmpty(e.ev.spec.activation);
         public int VisibleCards => _cards.Count(c => c.visible);
         public IEnumerable<OpenEvent> CardEvents => _cards.Where(c => c.visible).Select(c => c.ev);
 
         IEnumerable<OpenEvent> ModeEvents => OpenContent.Events.Where(e => e.freeRide == _freeRide && (!_practice || PracticeEvent(e)));
         bool InMode(OpenEvent e) => e != null && e.freeRide == _freeRide && (!_practice || PracticeEvent(e));
-        /// The filter codes of the event types in the order the page lists them.
-        List<string> TypeCodes() => ModeTypes().Select(t => t.activity).ToList();
-        /// The event types the page lists (PRACTICE: the lap races only).
-        List<(string activity, string name, int count)> ModeTypes() => OpenContent.Types(_freeRide).Where(t => !_practice || Reflex.Port.RxCore.RxPracticeMode.LapRace(t.activity)).ToList();
+        /// The codes of every filter in the left list (ALL EVENTS, FAVORITES, RECENT, the games, CUSTOM TRACKS), top to bottom: L1 / R1 step through them.
+        readonly List<string> _filterOrder = new List<string>();
 
         public void ShowBrowser(bool freeRide) => ShowBrowser(freeRide ? OpenBrowse.FreeRide : OpenBrowse.Race);
 
@@ -88,7 +117,10 @@ namespace Reflex.Port.OpenFrontEnd
         void ShowBrowserPage(bool freeRide)
         {
             bool fromOutside = Current != Screen.Browser && Current != Screen.Setup;
-            if (_freeRide != freeRide || _browse == null) { _browse = null; _browseEvent = null; }
+            _browserEntering = fromOutside;
+            // (a new mode forgets the event; a first visit of this shell keeps the one it was given: back from a ride, the setup page's CHANGE TRACK
+            // lands on that track and its game. PRACTICE is never a RECENT race, so the fallback below found an older race instead)
+            if (_freeRide != freeRide) { _browse = null; _browseEvent = null; }
             _freeRide = freeRide;
             if (fromOutside) _query = "";
             if (fromOutside) TrackMods.Refresh();   // MODS/TRACKS: tracks dropped into Mods/Tracks since the last visit
@@ -98,13 +130,14 @@ namespace Reflex.Port.OpenFrontEnd
                 var last = OpenHistory.Recent().Select(r => OpenContent.Find(r.eventKey)).FirstOrDefault(e => e != null && InMode(e));
                 _browseEvent = last ?? ModeEvents.FirstOrDefault();
             }
-            if (_browse == null || (_browse[0] != '*' && !ModeEvents.Any(e => e.Group == _browse))) _browse = _browseEvent?.Group ?? BrowseAll;
+            if (_browse == null || (_browse[0] != '*' && !ModeEvents.Any(e => e.Group == _browse))
+                || (OpenContent.GameOfCode(_browse) is OpenContent.Game bg && bg != OpenContent.Game.Custom && !ModeEvents.Any(e => e.Game == bg))) _browse = _browseEvent == null ? BrowseAll : OpenContent.GameCode(_browseEvent.Game);
             Clear(Screen.Browser);
             _layer.AddToClassList("mxa-dim");
             MusicTier(_freeRide ? 5 : 3);   // EventSelect:Start (tier 3); free ride goes straight to its locations (LocationSelect: 5)
 
             var right = OuTheme.Header(_layer, _practice ? "PRACTICE" : freeRide ? "FREE RIDE" : "RACE",
-                _practice ? "PICK A TRACK  ·  UNLIMITED LAPS, YOU ALONE, YOUR LAP TIMES" : freeRide ? "PICK A LOCATION  ·  THE WHOLE MAP, NO LAPS, NO RIVALS" : "PICK AN EVENT AND A LOCATION");
+                _practice ? "PICK A TRACK  ·  UNLIMITED LAPS OR RUNS, YOU ALONE, YOUR TIMES" : freeRide ? "PICK A LOCATION  ·  THE WHOLE MAP, NO LAPS, NO RIVALS" : "PICK AN EVENT AND A LOCATION");
             if (!_practice)
             {
                 var seg = OuUi.Div("ou-seg", right);
@@ -125,16 +158,19 @@ namespace Reflex.Port.OpenFrontEnd
             _gridScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             _trackList = _gridScroll.contentContainer;
             _trackList.AddToClassList("ou-grid");
+            _jumpRow = OuUi.Div("ou-jump");   // (between the toolbar and the cards; filled by FillCards when the list has sections)
+            _jumpRow.name = "ou-jump";
+            if (_gridScroll.parent != null) _gridScroll.parent.Insert(_gridScroll.parent.IndexOf(_gridScroll), _jumpRow);
             _trackList.RegisterCallback<GeometryChangedEvent>(_ => { if (Mathf.Abs(_trackList.contentRect.width - 1f - _gridWidth) > 0.5f) LayoutCards(); });
             _empty = OuTheme.Part(browser, "browser-empty", "ou-empty");
 
-            _sortChip = OuUi.Button("SORT  " + SortNames[OpenHistory.Sort], "ou-chip", () => { OpenHistory.Sort = (OpenHistory.Sort + 1) % SortNames.Length; FillCards(); _nav.Focus(_sortChip); }, _tools);
+            _sortChip = OuUi.Button(SortLabel, "ou-chip", CycleSort, _tools);
             _sortChip.name = "ou-sort";
             _viewChip = OuUi.Button(OpenHistory.View == 0 ? "GRID" : "LIST", "ou-chip", () => { OpenHistory.View = 1 - OpenHistory.View; ApplyView(); _nav.Focus(_viewChip); }, _tools);
             _viewChip.name = "ou-view";
             _modsChip = OuUi.Button("OPEN MODS FOLDER", "ou-chip", OpenTracksFolder, _tools);   // (shown on CUSTOM TRACKS)
             _modsChip.name = "ou-open-mods";
-            if (freeRide) BrowserChallengesChip(_tools);   // the Race & Ride challenges page (OpenShell.Challenges.cs)
+            _challengesChip = freeRide ? BrowserChallengesChip(_tools) : null;   // the Race & Ride challenges page (OpenShell.Challenges.cs; hidden on MX vs ATV Untamed)
 
             _preview = OuTheme.Part(browser, "detail-shot", "ou-detail-shot");
             _previewMap = _preview.Q<VisualElement>("detail-map") ?? OuUi.Div("ou-detail-map", _preview);
@@ -159,10 +195,10 @@ namespace Reflex.Port.OpenFrontEnd
             FillCards();
             _nav.OnTab = d =>
             {
-                var types = TypeCodes();
-                if (types.Count == 0) return;
-                int i = types.IndexOf(_browse);
-                SelectBrowse(types[((i < 0 ? (d > 0 ? -1 : 0) : i) + d + types.Count) % types.Count]);
+                var codes = _filterOrder.ToList();   // (a copy: SelectBrowse may rebuild the list)
+                if (codes.Count == 0) return;
+                int i = codes.IndexOf(_browse);
+                SelectBrowse(codes[((i < 0 ? (d > 0 ? -1 : 0) : i) + d + codes.Count) % codes.Count]);
             };
             _nav.OnCancel = () =>
             {
@@ -174,7 +210,7 @@ namespace Reflex.Port.OpenFrontEnd
             _nav.OnAlt = ToggleFavourite;
             _nav.OnFind = FocusSearch;
             _nav.DefaultItem = () => _lastTrackItem;
-            Hints((OuUi.KeySubmit, "SELECT"), (OuUi.KeyCancel, "BACK"), (OuUi.KeyTabs, "EVENT TYPE"), (OuUi.KeyAlt, "FAVORITE"), (OuUi.KeyFind, "SEARCH"));
+            Hints((OuUi.KeySubmit, "SELECT"), (OuUi.KeyCancel, "BACK"), (OuUi.KeyTabs, "FILTER"), (OuUi.KeyAlt, "FAVORITE"), (OuUi.KeyFind, "SEARCH"));
         }
 
         static ScrollView AddScroll(VisualElement parent, string cls)
@@ -189,7 +225,8 @@ namespace Reflex.Port.OpenFrontEnd
         {
             _previewWant = null;
             _previewBody = null; _setupNext = null; _gridScroll = null; _filterScroll = null; _search = null; _gridWidth = 0;
-            _cards.Clear(); _filterItems.Clear(); _filterCounts.Clear();
+            _jumpRow = null; ClearJump();
+            _cards.Clear(); _filterItems.Clear(); _filterCounts.Clear(); _filterOrder.Clear();
             ReleaseSetupPage();
         }
 
@@ -223,7 +260,7 @@ namespace Reflex.Port.OpenFrontEnd
             _search.textEdition.placeholder = "SEARCH EVENTS";
             _search.textEdition.hidePlaceholderOnFocus = true;
             _searchRow.Add(_search);
-            OuUi.Text(OuUi.KeyFind, "mxa-key ou-search-key", _searchRow);
+            OuUi.Text(OuUi.KeyFind, "mxa-key ou-search-key" + OuGlyphs.PsFaceClass(OuUi.KeyFind), _searchRow);
             _search.RegisterValueChangedCallback(e => { _query = e.newValue ?? ""; ApplyFilter(); });
             _search.RegisterCallback<KeyDownEvent>(e =>
             {
@@ -257,20 +294,23 @@ namespace Reflex.Port.OpenFrontEnd
 
         void BuildFilters()
         {
-            _filterList.Clear(); _filterItems.Clear(); _filterCounts.Clear();
+            _filterList.Clear(); _filterItems.Clear(); _filterCounts.Clear(); _filterOrder.Clear();
             FilterItem(BrowseAll, "ALL EVENTS");
             FilterItem(BrowseFavourites, "FAVORITES");
             FilterItem(BrowseRecent, "RECENT");
-            if (ModeEvents.Any(e => e.dlc)) FilterItem(BrowseDlc, "DOWNLOADED");
-            if (ModeEvents.Any(e => e.Alive)) FilterItem(BrowseAlive, "MX vs ATV Alive");   // Free Ride: the Alive maps; race: their AI races (w-aliveai)
-            if (ModeEvents.Any(e => e.Restored)) FilterItem(BrowseRestored, "RESTORED");   // the levels cut from the original game (w-fresnob)
-            FilterItem(BrowseCustom, "CUSTOM TRACKS");   // MODS/TRACKS: always there (empty: how to install one)
-            var types = ModeTypes().Select(t => (code: t.activity, t.name)).ToList();
-            if (types.Count > 0)
+            // the games in release order under a "MX vs ATV" heading (each when the mode has events of it: Unleashed / Alive / Untamed once
+            // imported; short names, the full ones did not fit), then CUSTOM TRACKS under MODS: MODS/TRACKS is always there (empty: how to
+            // install one)
+            var games = new HashSet<OpenContent.Game>(ModeEvents.Select(e => e.Game));
+            bool headed = false;
+            foreach (var g in OpenContent.Games)
             {
-                OuUi.Text(_freeRide ? "LOCATIONS" : "EVENT TYPES", "ou-filter-group", _filterList);
-                foreach (var t in types) FilterItem(t.code, t.name);
+                if (g == OpenContent.Game.Custom || !games.Contains(g)) continue;
+                if (!headed) { OuUi.Text("MX vs ATV", "ou-filter-group", _filterList); headed = true; }
+                FilterItem(OpenContent.GameCode(g), OpenContent.GameChip(g));
             }
+            OuUi.Text("MODS", "ou-filter-group", _filterList);
+            FilterItem(BrowseCustom, "CUSTOM TRACKS");
             RefreshCounts();
             HighlightFilter();
         }
@@ -281,6 +321,7 @@ namespace Reflex.Port.OpenFrontEnd
             it.name = "ou-filter-" + code.TrimStart('*').ToLowerInvariant();
             _filterCounts[code] = OuUi.Text("", "ou-filter-count", it);
             _filterItems[code] = it;
+            _filterOrder.Add(code);
         }
 
         void RefreshCounts()
@@ -293,7 +334,7 @@ namespace Reflex.Port.OpenFrontEnd
         /// A filter (tests too).
         public void SelectBrowse(string code)
         {
-            if (code == BrowseCustom && TrackMods.Refresh()) { _browse = code; BuildFilters(); }   // a rescan of Mods/Tracks (cheap: only a change re-reads)
+            if ((code == BrowseCustom || code == BrowseUntamed) && TrackMods.Refresh()) { _browse = code; BuildFilters(); }   // a rescan of Mods/Tracks (cheap: only a change re-reads)
             _browse = code;
             HighlightFilter();
             FillCards();
@@ -310,12 +351,71 @@ namespace Reflex.Port.OpenFrontEnd
             {
                 case BrowseAll: return mode;
                 case BrowseFavourites: return mode.Where(e => OpenHistory.IsFavourite(e.Location)).ToList();
-                case BrowseDlc: return mode.Where(e => e.dlc).ToList();
-                case BrowseAlive: return mode.Where(e => e.Alive).ToList();
-                case BrowseRestored: return mode.Where(e => e.Restored).ToList();
                 case BrowseRecent:
                     return OpenHistory.Recent().Select(r => OpenContent.Find(r.eventKey)).Where(e => e != null && InMode(e)).ToList();
-                default: return mode.Where(e => e.Group == code).ToList();   // an event type (Free Ride: the race type of the level, OpenEvent.Group)
+                default:
+                    if (OpenContent.GameOfCode(code) is OpenContent.Game g) return mode.Where(e => e.Game == g).ToList();   // a game
+                    return mode.Where(e => e.Group == code).ToList();   // an event type (no filter of the list any more; tests and probes still pick one)
+            }
+        }
+
+        /// The sections of the list (a heading and a jump chip each): ALL EVENTS and FAVORITES by game, MX vs ATV Untamed by its own sections
+        /// (OpenContent.UntamedSection), every other filter by event type (DLC and restored levels in their type's section).
+        /// RECENT has none (newest first).
+        bool Sectioned => _browse != BrowseRecent;
+        bool ByGame => _browse == BrowseAll || _browse == BrowseFavourites;
+
+        /// The section of an event, in the chip order the owner asked for (2026-12-15): RACE starts with SX in every filter; FREE RIDE starts
+        /// with FREE RIDE, then SX. The other sections keep their game's order after those.
+        CardSectionInfo SectionOf(OpenEvent e)
+        {
+            var s = SectionOfRaw(e);
+            if (ByGame) return s;
+            if (s.chip == "FREE RIDE") s.rank = -1000;
+            else if (s.chip == "SX") s.rank = -900;
+            return s;
+        }
+
+        CardSectionInfo SectionOfRaw(OpenEvent e)
+        {
+            if (ByGame)
+            {
+                var g = e.Game;
+                return new CardSectionInfo("game:" + g, OpenContent.GameName(g).ToUpperInvariant(), OpenContent.GameChip(g), (int)g);
+            }
+            if (UntamedSections && e.mod != null)
+            {
+                var s = OpenContent.UntamedSectionOf(e.mod);
+                return new CardSectionInfo(s.ToString(), OpenContent.UntamedSectionName(s), OpenContent.UntamedSectionChip(s), OpenContent.UntamedSectionRank(s, _freeRide));
+            }
+            if ((e.Game == OpenContent.Game.Unleashed || e.Game == OpenContent.Game.MxUnleashed) && UnleashedLevels.Get(e.ev.location) is UnleashedLevels.Entry un)
+            {   // Unleashed: its own categories (the importer's groups), RACE and FREE RIDE alike
+                int grp = Content.UnleashedImport.UnleashedImporter.GroupOf(un.kind);
+                string[] names = { "NATIONALS", "SUPERCROSS", "SUPERMOTO", "FREESTYLE", "MACHINE CHALLENGES" }, chips = { "MX", "SX", "SUPERMOTO", "FMX", "MACHINE" };
+                string n = grp < names.Length ? names[grp] : string.IsNullOrEmpty(un.kind) ? "OTHER" : un.kind.ToUpperInvariant();
+                return new CardSectionInfo("unleashed:" + n, n, grp < chips.Length ? chips[grp] : n, n == "FREE RIDE" ? -1 : grp);   // (its free ride worlds first, as Untamed's)
+            }
+            // the event type (a DLC or restored level too: in its type's section, its card badged DLC / RESTORED; the owner, 2026-12-15): RACE its race (NATIONAL, SUPERCROSS ...); FREE RIDE the kind of level (FREE RIDE MAPS, NATIONAL TRACKS ...)
+            string type = e.Custom ? (_freeRide && !string.IsNullOrEmpty(e.mod.kind) ? e.mod.kind : e.activity) : e.Group;
+            string name = !_freeRide ? e.typeName : type == "FreeRide" ? "FREE RIDE MAPS" : OpenContent.GroupName(type);
+            int rank = type == "FreeRide" ? -1 : OpenContent.TypeRank(type);
+            return new CardSectionInfo("type:" + name, name, TypeChip(type, name), rank);
+        }
+
+        /// A type section's jump chip: the short names the Untamed chips use (MX, SX, FMX ...), else the heading.
+        static string TypeChip(string type, string name)
+        {
+            if (name == TrackMods.OmnicrossLabel) return "OMNI X";
+            switch (type)
+            {
+                case "FreeRide": return "FREE RIDE";
+                case "National": return "MX";
+                case "Supercross": return "SX";
+                case "Freestyle": return "FMX";
+                case "WaypointRace": return "WAYPOINT";
+                case "SectionRace": return "SECTION";
+                case "UTVMoto": return "UTV";
+                default: return name;
             }
         }
 
@@ -324,34 +424,107 @@ namespace Reflex.Port.OpenFrontEnd
             var list = Entries(_browse);
             if (_browse == BrowseRecent) return list;   // newest first, whatever the sort
             var order = list.Select((x, i) => (x, i)).ToList();
-            if (OpenHistory.Sort == 1) order = order.OrderBy(o => o.x.locationName, StringComparer.OrdinalIgnoreCase).ThenBy(o => o.i).ToList();
+            if (UntamedSections)
+            {   // MX vs ATV Untamed: A – Z, or FAVORITES ONLY (also A – Z), inside each section
+                if (OpenHistory.UntamedSort == 1) order = order.Where(o => OpenHistory.IsFavourite(o.x.Location)).ToList();
+                order = order.OrderBy(o => o.x.locationName, StringComparer.OrdinalIgnoreCase).ThenBy(o => o.i).ToList();
+            }
+            else if (OpenHistory.Sort == 1) order = order.OrderBy(o => o.x.locationName, StringComparer.OrdinalIgnoreCase).ThenBy(o => o.i).ToList();
             else if (OpenHistory.Sort == 2) order = order.OrderBy(o => OpenHistory.IsFavourite(o.x.Location) ? 0 : 1).ThenBy(o => o.i).ToList();
+            if (Sectioned)
+            {   // (stable: the sort holds inside a section; the key keeps two sections of one rank apart; DLC tracks go last in theirs)
+                var sec = order.Select(o => o.x).Distinct().ToDictionary(x => x, SectionOf);
+                order = order.OrderBy(o => sec[o.x].rank).ThenBy(o => sec[o.x].key, StringComparer.Ordinal).ThenBy(o => o.x.dlc ? 1 : 0).ToList();
+            }
             return order.Select(o => o.x).ToList();
+        }
+
+        /// MX vs ATV Untamed lists its tracks under a heading per event type of its own (OpenContent.UntamedSection): SUPERCROSS, NATIONALS,
+        /// SUPERMOTO ..., with a sort of its own (A – Z / FAVORITES ONLY).
+        bool UntamedSections => _browse == BrowseUntamed;
+
+        /// The SORT chip's text: the Untamed filter's own sort there, the shared one elsewhere.
+        string SortLabel => "SORT  " + (UntamedSections ? UntamedSortNames[OpenHistory.UntamedSort] : SortNames[OpenHistory.Sort]);
+
+        /// SORT: the next sort (MX vs ATV Untamed: A – Z / FAVORITES ONLY; the other filters: GAME ORDER, A – Z, FAVORITES FIRST).
+        void CycleSort()
+        {
+            if (UntamedSections) OpenHistory.UntamedSort = (OpenHistory.UntamedSort + 1) % UntamedSortNames.Length;
+            else OpenHistory.Sort = (OpenHistory.Sort + 1) % SortNames.Length;
+            FillCards();
+            _nav.Focus(_sortChip);
         }
 
         void FillCards()
         {
             _trackList.Clear(); _cards.Clear();
+            _jumpRow?.Clear(); ClearJump();
             _lastTrackItem = null; _gridWidth = 0;
-            _sortChip.Q<Label>().text = "SORT  " + SortNames[OpenHistory.Sort];
+            _sortChip.Q<Label>().text = SortLabel;
             _sortChip.SetEnabled(_browse != BrowseRecent);
             if (_modsChip != null) _modsChip.style.display = _browse == BrowseCustom ? DisplayStyle.Flex : DisplayStyle.None;
+            if (_challengesChip != null) _challengesChip.style.display = UntamedSections ? DisplayStyle.None : DisplayStyle.Flex;
             var list = BrowseEntries();
             bool mixed = _browse[0] == '*';
             BrowserCard cur = null;
+            VisualElement head = null; string section = null;
             foreach (var ev in list)
             {
                 var c = new BrowserCard { ev = ev };
+                if (Sectioned)
+                {   // a heading where the section changes: only sections with an event get one (a heading is no item: the pad goes card to card)
+                    var s = SectionOf(ev);
+                    if (s.key != section) { section = s.key; head = CardSection(s.name, s.chip); _headSections[head] = s.key; }
+                    c.head = head; c.section = s.key;
+                }
                 BuildCard(c, mixed);
                 _cards.Add(c);
                 if (cur == null && ev == _browseEvent) cur = c;
             }
+            if (_cardHeads.Count > 0)
+            {   // entering the page (or the filter): the chip the player was last on in this filter (one for RACE, FREE RIDE and PRACTICE) in
+                // view, the selected card in it (the last ridden event when it is there, else the section's first). A mode without that section,
+                // or nothing saved yet: MX vs ATV Untamed SX, elsewhere the selected card's section (else the first), and that becomes the saved
+                // chip. Back from SET UP, or a new sort: the card picked stays.
+                VisualElement target;
+                if (!_browserEntering && cur?.head != null) target = cur.head;
+                else
+                {
+                    var want = OpenHistory.ChipOf(_browse);
+                    target = want != null ? _cardHeads.FirstOrDefault(h => _headSections[h] == want) : null;
+                    if (target == null)
+                    {
+                        target = (UntamedSections ? _cardHeads.FirstOrDefault(h => _headSections[h] == nameof(OpenContent.UntamedSection.Supercross)) : cur?.head) ?? _cardHeads[0];
+                        if (SavesChip) OpenHistory.SetChip(_browse, _headSections[target]);   // (a favourites-only list may lack the section: the saved chip stays)
+                    }
+                    if (cur == null || cur.head != target) cur = _cards.Find(x => x.head == target) ?? cur;
+                }
+                _jumpPending = target; _jumpPendingFrames = 6;
+            }
+            _browserEntering = false;
             cur ??= _cards.Count > 0 ? _cards[0] : null;
             ApplyView();
             if (cur != null) { SelectCard(cur); _lastTrackItem = cur.row; }
             else ShowNothingSelected();
             ApplyFilter();
             _nav.Focus(_lastTrackItem);
+        }
+
+        /// A section heading across the whole card list (the garage's / setup's section look, OuTheme.Section).
+        VisualElement CardSection(string title, string chipLabel)
+        {
+            var h = OuTheme.Section(_trackList, title);
+            h.AddToClassList("ou-card-section");
+            h.pickingMode = PickingMode.Ignore;
+            _cardHeads.Add(h);
+            if (_jumpRow != null)
+            {
+                var chip = OuUi.Button(chipLabel, "ou-chip", () => JumpTo(h), _jumpRow);
+                chip.tooltip = title;
+                chip.name = "ou-jump-" + title.ToLowerInvariant().Replace(' ', '-');
+                _jumpChips[h] = chip;
+            }
+            return h;
         }
 
         void BuildCard(BrowserCard c, bool mixed)
@@ -365,16 +538,101 @@ namespace Reflex.Port.OpenFrontEnd
             string sub = (mixed ? e.typeName + "  ·  " : "") + (e.ev.spec.trackId > 0 ? "TRACK " + (e.ev.spec.trackId + 1) + "  ·  " : "") + e.Where;
             OuUi.Text(sub, "ou-card-sub", cap);
             var thumb = OuUi.Div("ou-card-thumb", row);
-            if (mixed) OuUi.Text(e.typeName, "ou-badge ou-card-badge", thumb);
+            // badges only for what the card's heading does not say: a type section names the type, a game section the game; DLC / RESTORED
+            // always (they share their type's section); a broken track keeps its warning
+            bool typeHead = Sectioned && !ByGame;
+            if (mixed && !typeHead) OuUi.Text(e.typeName, "ou-badge ou-card-badge", thumb);
             if (e.dlc) OuUi.Text("DLC", "ou-badge ou-card-badge ou-card-dlc", thumb);
             else if (e.Restored) OuUi.Text("RESTORED", "ou-badge ou-card-badge ou-card-dlc", thumb);
-            if (e.Custom) OuUi.Text(e.Broken ? (e.mod.archive ? OpenEvent.ArchiveBadge(e.mod) : "BROKEN") : "CUSTOM", "ou-badge ou-card-badge ou-card-dlc", thumb);
+            if (e.Custom && (e.Broken || !Sectioned)) OuUi.Text(e.Broken ? (e.mod.archive ? OpenEvent.ArchiveBadge(e.mod) : "BROKEN") : e.Untamed ? "UNTAMED" : "CUSTOM", "ou-badge ou-card-badge ou-card-dlc", thumb);
             var star = new OuStar(); star.AddToClassList("ou-card-star"); thumb.Add(star);
             c.row = row; c.thumb = thumb; c.star = star;
             star.style.display = OpenHistory.IsFavourite(e.Location) ? DisplayStyle.Flex : DisplayStyle.None;
             OuUi.Item(row, () => { SelectCard(c); ShowSetupPage(); });
-            // the keys / pad select as they move; the mouse only highlights on its way past: a click selects
-            row.RegisterCallback<FocusInEvent>(_ => { if (!OuUi.FocusFromHover(row)) SelectCard(c); });
+            // the keys / pad and the mouse's hover select alike (the preview follows the pointer); a click goes on to the setup
+            row.RegisterCallback<FocusInEvent>(_ => { SelectCard(c); RevealSectionOf(c); PinSectionOf(c); });
+        }
+
+        /// A jump chip: the list scrolls its section's heading to the top (as far as the list goes), the focus stays on the chip, as a "#" link
+        /// does on a web page; Down from there goes into the section's first row.
+        void JumpTo(VisualElement head)
+        {
+            if (_gridScroll == null || head?.panel == null || float.IsNaN(head.layout.y)) return;
+            _jumpPending = null;   // (the player's own choice ends a restore still settling)
+            ScrollToHead(head);
+        }
+
+        void ScrollToHead(VisualElement head)
+        {
+            float max = Mathf.Max(0f, _gridScroll.verticalScroller.highValue);
+            float y = head == _cardHeads.FirstOrDefault() ? 0f : head.layout.y;   // (the first section: the list's very top)
+            _gridScroll.scrollOffset = new Vector2(_gridScroll.scrollOffset.x, Mathf.Clamp(y, 0f, max));
+            _jumpPin = head; _jumpPinTop = _gridScroll.scrollOffset.y;
+            MarkJump(head);
+        }
+
+        void ClearJump()
+        {
+            _cardHeads.Clear(); _jumpChips.Clear(); _headSections.Clear();
+            _jumpOn = null; _jumpPin = null; _jumpPending = null;
+        }
+
+        /// The chip of the section in view (a scroll spy): the first heading at the list's top; scrolled, the last heading at or above the top
+        /// of the list, and the list scrolled to its end, the last heading on screen. A chip chosen holds while the list stays put (_jumpPin).
+        /// (The end rule once ran at the top too: a list too short to scroll lit its LAST chip, EXTRAS, on opening.)
+        void UpdateJumpSpy()
+        {
+            if (_jumpRow == null || _cardHeads.Count == 0 || _gridScroll == null) return;
+            float top = _gridScroll.scrollOffset.y, view = _gridScroll.contentViewport.layout.height;
+            if (float.IsNaN(view) || view <= 0f) return;
+            if (_jumpPending != null)
+            {   // the remembered chip: scrolled to once the list is laid out, again while the cards settle (their sizes follow the list's width)
+                if (_jumpPending.panel == null || float.IsNaN(_jumpPending.layout.y)) return;
+                ScrollToHead(_jumpPending);
+                if (--_jumpPendingFrames <= 0) _jumpPending = null;
+                return;
+            }
+            if (_jumpPin != null && _jumpPin.panel != null && _jumpPin.resolvedStyle.display != DisplayStyle.None && Mathf.Abs(top - _jumpPinTop) < 1f) { MarkJump(_jumpPin); return; }
+            _jumpPin = null;
+            bool atEnd = top > 1f && top >= _gridScroll.verticalScroller.highValue - 1f;
+            VisualElement on = null;
+            foreach (var h in _cardHeads)
+            {
+                if (h.resolvedStyle.display == DisplayStyle.None || float.IsNaN(h.layout.y)) continue;
+                if (on == null || top > 1f && h.layout.y <= top + 8f || atEnd && h.layout.y < top + view) on = h;
+            }
+            MarkJump(on);
+        }
+
+        void MarkJump(VisualElement head)
+        {
+            if (head == _jumpOn) return;
+            _jumpOn = head;
+            foreach (var kv in _jumpChips) kv.Value.EnableInClassList("ou-jump-on", kv.Key == head);
+            // the chip the player is on, kept for the next visit and the next launch (not while a restore settles, nor a search's narrowed list)
+            if (head != null && _jumpPending == null && string.IsNullOrWhiteSpace(_query) && SavesChip && _headSections.TryGetValue(head, out var s))
+                OpenHistory.SetChip(_browse, s);
+        }
+
+        /// The filter's chip is kept (OpenHistory.SetChip): not on a favourites-only list (FAVORITES, MX vs ATV Untamed's
+        /// FAVORITES ONLY), which may lack the section the player was on.
+        bool SavesChip => _browse != BrowseFavourites && !(UntamedSections && OpenHistory.UntamedSort == 1);
+
+        /// A card of its section's first row brings its heading into view with it (the pad scrolling up into a section shows its name).
+        void RevealSectionOf(BrowserCard c)
+        {
+            var h = c.head;
+            if (h == null || h.panel == null || float.IsNaN(h.layout.height)) return;
+            if (c.row.layout.yMin - h.layout.yMax > 24f) return;   // (not the first row)
+            OuUi.ScrollToFocused(_gridScroll, h);   // (not for the mouse: the list stays where it is)
+        }
+
+        /// A list too short to scroll has no scroll position to tell its sections apart: the chip follows the card the player is on.
+        void PinSectionOf(BrowserCard c)
+        {
+            if (c.head == null || _jumpPending != null || _gridScroll == null || _gridScroll.verticalScroller.highValue > 1f) return;
+            _jumpPin = c.head; _jumpPinTop = _gridScroll.scrollOffset.y;
+            MarkJump(c.head);
         }
 
         void SelectCard(BrowserCard c)
@@ -414,8 +672,8 @@ namespace Reflex.Port.OpenFrontEnd
             if (_browseEvent.Custom)
             {   // MODS/TRACKS: where the track lives, and the way to its folder
                 var m = _browseEvent.mod;
-                if (m.Ok) OuUi.Text("CUSTOM TRACK  ·  " + m.kindLabel + (string.IsNullOrEmpty(m.author) ? "" : "  ·  BY " + m.author.ToUpperInvariant()), "mxa-note ou-detail-text", _previewBody);   // (a broken one: its description says why)
-                OuUi.Text("Mods/Tracks/" + m.id + (m.Ok ? "  ·  " + m.level + "  ·  " + OpenWorldCache.SizeText(m.bytes) : "") + "  ·  offline only, no records", "mxa-note ou-detail-text ou-faint", _previewBody);
+                if (m.Ok) OuUi.Text(_browseEvent.Untamed ? "MX vs ATV UNTAMED  ·  " + m.kindLabel + "  ·  IMPORTED FROM YOUR DISC" : "CUSTOM TRACK  ·  " + m.kindLabel + (string.IsNullOrEmpty(m.author) ? "" : "  ·  BY " + m.author.ToUpperInvariant()), "mxa-note ou-detail-text", _previewBody);   // (a broken one: its description says why)
+                OuUi.Text(m.Where + (m.Ok ? "  ·  " + m.level + "  ·  " + OpenWorldCache.SizeText(m.bytes) : "") + "  ·  offline only, no records", "mxa-note ou-detail-text ou-faint", _previewBody);
                 var open = OuUi.Button("OPEN MODS FOLDER", "ou-chip", OpenTracksFolder, _previewBody); open.name = "ou-open-mods-detail";
                 if (_browseEvent.Broken) return;
             }
@@ -443,7 +701,7 @@ namespace Reflex.Port.OpenFrontEnd
             _empty.Clear();
             string title, text, action = null; Action act = null;
             if (_cards.Count > 0) { title = "NO MATCHES"; text = $"Nothing here matches “{_query.Trim()}”. Try another name, or clear the search."; action = "CLEAR SEARCH"; act = () => { _search.value = ""; _nav.Focus(_lastTrackItem); }; }
-            else if (_browse == BrowseFavourites) { title = "NO FAVORITES YET"; text = $"Press {OuUi.KeyAlt} on an event, or FAVORITE beside its name, to keep its location here."; }
+            else if (_browse == BrowseFavourites || (UntamedSections && OpenHistory.UntamedSort == 1)) { title = "NO FAVORITES YET"; text = $"Press {OuUi.KeyAlt} on an event, or FAVORITE beside its name, to keep its location here."; }
             else if (_browse == BrowseRecent) { title = "NOTHING RIDDEN YET"; text = (_freeRide ? "Free rides" : "Events") + " you start show up here, newest first."; }
             else if (_browse == BrowseCustom)
             {   // MODS/TRACKS: how to install one
@@ -477,6 +735,13 @@ namespace Reflex.Port.OpenFrontEnd
                 c.row.style.display = c.visible ? DisplayStyle.Flex : DisplayStyle.None;
                 if (c.visible) shown++;
             }
+            foreach (var h in _cardHeads)
+            {   // (a section the search empties: no heading, no chip)
+                var show = _cards.Any(c => c.head == h && c.visible) ? DisplayStyle.Flex : DisplayStyle.None;
+                h.style.display = show;
+                if (_jumpChips.TryGetValue(h, out var chip)) chip.style.display = show;
+            }
+            if (_jumpRow != null) _jumpRow.style.display = _jumpChips.Values.Any(x => x.style.display != DisplayStyle.None) ? DisplayStyle.Flex : DisplayStyle.None;
             string noun = _cards.Count == 1 ? "EVENT" : "EVENTS";
             _count.text = words.Length > 0 ? $"{shown} OF {_cards.Count} {noun}" : $"{_cards.Count} {noun}";
             bool empty = shown == 0;
@@ -508,9 +773,11 @@ namespace Reflex.Port.OpenFrontEnd
             int cols = Mathf.Max(1, Mathf.FloorToInt((w + gap) / (minCard + gap)));
             float cw = Mathf.Floor((w + gap) / cols - gap);
             int i = 0;
+            VisualElement head = null;
             foreach (var c in _cards)
             {
                 if (!c.visible) continue;
+                if (c.head != head) { head = c.head; i = 0; }   // (a section starts a row of its own)
                 if (list) { c.row.style.width = StyleKeyword.Null; c.row.style.marginRight = StyleKeyword.Null; c.thumb.style.height = StyleKeyword.Null; }
                 else
                 {
@@ -525,6 +792,7 @@ namespace Reflex.Port.OpenFrontEnd
         void UpdateBrowser()
         {
             if (_previewWant != null) ShowPreviewLater();
+            UpdateJumpSpy();
             LoadThumbnails();
             // (w-fb-customtrack) an archive's install ended (Content/TrackArchives.cs): the track it made, or why it could not, without leaving the page
             if (_archiveGen != TrackArchives.Generation)
@@ -534,7 +802,7 @@ namespace Reflex.Port.OpenFrontEnd
                 {
                     string key = _browseEvent?.key;
                     _browseEvent = key != null ? OpenContent.Find(key) : null;
-                    if (_browseEvent == null && _browse == BrowseCustom) _browseEvent = ModeEvents.FirstOrDefault(e => e.Custom && !e.Broken);
+                    if (_browseEvent == null && (_browse == BrowseCustom || _browse == BrowseUntamed)) _browseEvent = ModeEvents.FirstOrDefault(e => e.Group == _browse && !e.Broken);
                     BuildFilters(); FillCards();
                 }
             }
@@ -653,9 +921,11 @@ namespace Reflex.Port.OpenFrontEnd
             int cls = s.Class(e); if (cls >= 0 && s.Rules(e)) OuTheme.Chip(sum, "CLASS", OpenContent.ClassName(cls));
             int rider = s.Rider(e);
             OuTheme.Chip(sum, "RIDER", OpenSetup.Riders(e, s.Type(e)).FirstOrDefault(r => r.id == rider).name ?? "YOUR RIDER");
+            if (s.OffEvent(e)) OuTheme.Chip(sum, "ANY VEHICLE", "NOT THE EVENT'S OWN  ·  NO RECORDS", true);   // (core/plan/ANY_VEHICLE.md)
             int ms = OpenSetup.MapScalePercent(e);
             if (ms != Reflex.Port.RxCore.RxMapScale.DefaultPercent) OuTheme.Chip(sum, "MAP SCALE", Reflex.Port.RxCore.RxMapScale.Label(ms) + "  ·  NO RECORDS", true);
             int wx = s.Weather; if (wx != 0) OuTheme.Chip(sum, "WEATHER", Reflex.Port.Rendering.ReflexWeather.Names[wx] + "  ·  " + Reflex.Port.Rendering.ReflexWeather.IntensityNames[s.WeatherIntensity], true);
+            int er = s.Erosion; if (er != Reflex.Port.RxCore.RxTrackWear.DefaultErosion) OuTheme.Chip(sum, "TRACK EROSION", Reflex.Port.RxCore.RxTrackWear.ErosionName(er), true);
             string world = WorldText(e, s);
             _summaryWorld = world;
             OuTheme.Chip(sum, "WORLD", world);

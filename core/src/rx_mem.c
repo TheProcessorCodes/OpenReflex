@@ -83,12 +83,16 @@ static void rx_mem_backtrace(void) {
  * and session on its own thread) must not catch each other's stops; stderr and the signal dispositions are process-wide. */
 _Thread_local char rx_stop_note[160];
 void (*rx_stop_hook)(void) RX_RESET_KEEP;
+#undef abort   /* (rx_mem.h names rx_stop for it) the one place that calls the C library's */
+_Noreturn void rx_stop(void) {
+    if (rx_stop_hook) rx_stop_hook();
+    abort();
+}
 static _Noreturn void rx_unported_stop(rx_addr fn) {
     fprintf(stderr, "rxcore: unported game function %08x reached\n", fn);
     snprintf(rx_stop_note, sizeof rx_stop_note, "rxcore: unported game function %08x reached", fn);
     rx_mem_backtrace();
-    if (rx_stop_hook) rx_stop_hook();
-    abort();
+    rx_stop();
 }
 
 /* The registered functions with an integer-only signature (tools/gen_fnsig.py writes the table into every product build; weak: absent = none). */

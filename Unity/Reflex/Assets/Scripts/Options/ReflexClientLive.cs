@@ -63,16 +63,17 @@ namespace Reflex.Port.Options
             };
         }
 
-        /// AUTO LEVEL / COUNTER-STEER SNAP / AIR LOOSENESS (OPTIONS > OPEN REFLEX): every new session takes them before its event loads; the race running
+        /// AUTO LEVEL / COUNTER-STEER SNAP / AIR LOOSENESS / LIP PULL (OPTIONS > OPEN REFLEX): every new session takes them before its event loads; the race running
         /// now gets them at its next frame (the open core only; the old plugin's world has no such options).
         public static void ApplyFreeAir()
         {
-            float level = ReflexSettings.AirAutoLevel, snap = ReflexSettings.AirSnap, loose = ReflexSettings.AirLooseness;
+            float level = ReflexSettings.AirAutoLevel, snap = ReflexSettings.AirSnap, loose = ReflexSettings.AirLooseness, lip = ReflexSettings.LipPull;
             Reflex.Port.RxCore.OpenReflexSimulation.GameAirAutoLevel = level;
             Reflex.Port.RxCore.OpenReflexSimulation.GameAirSnap = snap;
             Reflex.Port.RxCore.OpenReflexSimulation.GameFreeAirLooseness = loose;
+            Reflex.Port.RxCore.OpenReflexSimulation.GameLipPull = lip;
             var rt = Runtime;
-            var open = rt ? rt.SimDriver?.Open : null; open?.SetFreeAir(level, snap, loose);
+            var open = rt ? rt.SimDriver?.Open : null; open?.SetFreeAir(level, snap, loose, lip);
         }
 
         /// FREE RIDE WITHOUT BORDERS (OPTIONS > OPEN REFLEX): every new session takes it before its event loads; a Free Ride running now gets the
@@ -86,7 +87,7 @@ namespace Reflex.Port.Options
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-        static void SyncAtStart() { try { SyncGameSettings(); Reflex.Port.RxCore.OpenReflexSimulation.GameFreeRideBorders = ReflexSettings.FreeRideBordersMode; Reflex.Port.RxCore.OpenReflexSimulation.GameAirAutoLevel = ReflexSettings.AirAutoLevel; Reflex.Port.RxCore.OpenReflexSimulation.GameAirSnap = ReflexSettings.AirSnap; Reflex.Port.RxCore.OpenReflexSimulation.GameFreeAirLooseness = ReflexSettings.AirLooseness; Reflex.Port.RxCore.RxPhysicsStudio.Everywhere = ReflexSettings.PhysicsEverywhere; ReflexSettings.Changed += key => { if (key != null && (key.StartsWith("ReflexUI.") || key == "ReflexOriginalHud")) SyncGameSettings(); }; } catch (Exception e) { Debug.LogException(e); } }
+        static void SyncAtStart() { try { SyncGameSettings(); Reflex.Port.RxCore.OpenReflexSimulation.GameFreeRideBorders = ReflexSettings.FreeRideBordersMode; Reflex.Port.RxCore.OpenReflexSimulation.GameAirAutoLevel = ReflexSettings.AirAutoLevel; Reflex.Port.RxCore.OpenReflexSimulation.GameAirSnap = ReflexSettings.AirSnap; Reflex.Port.RxCore.OpenReflexSimulation.GameFreeAirLooseness = ReflexSettings.AirLooseness; Reflex.Port.RxCore.OpenReflexSimulation.GameLipPull = ReflexSettings.LipPull; Reflex.Port.RxCore.RxPhysicsStudio.Everywhere = ReflexSettings.PhysicsEverywhere; ReflexSettings.Changed += key => { if (key != null && (key.StartsWith("ReflexUI.") || key == "ReflexOriginalHud")) SyncGameSettings(); }; } catch (Exception e) { Debug.LogException(e); } }
 
         public static void DrivingCamera(int v)
         {
@@ -176,6 +177,12 @@ namespace Reflex.Port.Options
         {
             ReflexSettings.MasterVolume = v; AudioListener.volume = ReflexSettings.MasterVolume; ReflexSettings.Save();
         }
+        public static void StreamerMode(bool on)
+        {
+            ReflexSettings.StreamerMode = on;
+            ReflexOptionsHooks.MusicVolumeChanged?.Invoke();
+            ReflexSettings.Save();
+        }
         public static void MusicOn(bool on)
         {
             ReflexSettings.MusicOn = on;
@@ -192,7 +199,7 @@ namespace Reflex.Port.Options
         // ------------------------------------------------------------------------------------------- display
         // Explicit process overrides never modify the saved preference.
         public static int LaunchFrameRateCap => ParseLaunchFrameRateCap(Environment.GetEnvironmentVariable("REFLEX_FPS_CAP"));
-        static int ParseLaunchFrameRateCap(string value) => int.TryParse(value, out int cap) && cap > 0 ? Mathf.Clamp(cap, 15, 240) : 0;
+        static int ParseLaunchFrameRateCap(string value) => int.TryParse(value, out int cap) && cap > 0 ? Mathf.Clamp(cap, ReflexSettings.FpsCapMin, ReflexSettings.FpsCapMax) : 0;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void InitialFrameRateOverride()
@@ -241,16 +248,22 @@ namespace Reflex.Port.Options
             Application.targetFrameRate = cap;
             return true;
         }
-        static int ResolveFrameRateCap(string launchValue, int savedCap)
+        // The launcher's cap wins unless the player chose in game since the launcher last changed it (launchSeen: the launcher's value then).
+        static int ResolveFrameRateCap(string launchValue, int savedCap, int launchSeen)
         {
             int launch = ParseLaunchFrameRateCap(launchValue);
-            return launch > 0 ? launch : Mathf.Max(ReflexSettings.DisplayRate, savedCap);
+            return launch > 0 && launch != launchSeen ? launch : ReflexSettings.ClampFpsCap(savedCap);
         }
-        public static bool ApplyFrameRateLimit()
+        /// The frame rate cap in force (FRAME RATE CAP's meaning: -1 DISPLAY RATE, 0 OFF, > 0 fps): the launcher's or the in-game choice.
+        public static int EffectiveFrameRateCap => ResolveFrameRateCap(Environment.GetEnvironmentVariable("REFLEX_FPS_CAP"), ReflexSettings.FpsCap, ReflexSettings.FpsCapLaunchSeen);
+        /// The launcher's REFLEX_FPS_CAP decides the cap right now (the player has not chosen in game since it was set).
+        public static bool LaunchFrameRateCapActive { get { int l = LaunchFrameRateCap; return l > 0 && l != ReflexSettings.FpsCapLaunchSeen; } }
+        /// FRAME RATE CAP / CUSTOM CAP chosen in game: saved, and it beats the launcher's cap until the launcher sends a different one.
+        public static void ChooseFrameRateCap(int cap)
         {
-            int cap = ResolveFrameRateCap(Environment.GetEnvironmentVariable("REFLEX_FPS_CAP"), ReflexSettings.FpsCap);
-            return ApplyFrameRateLimit(cap, ReflexLaunchSettings.Current.vsync);
+            ReflexSettings.FpsCap = cap; ReflexSettings.FpsCapLaunchSeen = LaunchFrameRateCap; ReflexSettings.Save(); ApplyFrameRate();
         }
+        public static bool ApplyFrameRateLimit() => ApplyFrameRateLimit(EffectiveFrameRateCap, ReflexLaunchSettings.Current.vsync);
 
         /// Shared policy for startup, menus and races: launch cap, saved cap,
         /// then saved VSync and the runtime's normal presentation pacing.
@@ -310,7 +323,7 @@ namespace Reflex.Port.Options
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void ApplyAtStart()
         {
-            try { ReflexSave.Load(); SyncGameSettings(); AudioListener.volume = ReflexSettings.MasterVolume; } catch (Exception e) { Debug.LogException(e); }
+            try { ReflexSave.Load(); ReflexSettings.MigrateLightingOnly(); SyncGameSettings(); AudioListener.volume = ReflexSettings.MasterVolume; } catch (Exception e) { Debug.LogException(e); }
             if (!CanApplyDisplay) return;
             ApplyQuality();
         }
@@ -328,6 +341,7 @@ namespace Reflex.Port.Options
                     rt.racePause = rt.GetComponent<Reflex.Port.OpenFrontEnd.OwnRacePause>() ?? rt.gameObject.AddComponent<Reflex.Port.OpenFrontEnd.OwnRacePause>();
                 if (!rt.GetComponent<Reflex.Port.Hud.ReflexModernHud>()) rt.gameObject.AddComponent<Reflex.Port.Hud.ReflexModernHud>();
                 if (!rt.GetComponent<Reflex.Port.Hud.ReflexCameraToast>()) rt.gameObject.AddComponent<Reflex.Port.Hud.ReflexCameraToast>();   // the camera's name with the CLASSIC / a hidden HUD
+                if (!rt.GetComponent<Reflex.Port.Hud.ReflexFinishBanner>()) rt.gameObject.AddComponent<Reflex.Port.Hud.ReflexFinishBanner>();   // the checkered flag at the local rider's finish (w-finishflag)
                 if (!rt.GetComponent<ReflexPauseExtras>()) rt.gameObject.AddComponent<ReflexPauseExtras>();
                 if (!rt.GetComponent<ReflexRumbleScale>()) rt.gameObject.AddComponent<ReflexRumbleScale>();
                 if (!rt.GetComponent<Reflex.Port.Replay.ReflexReplay>()) rt.gameObject.AddComponent<Reflex.Port.Replay.ReflexReplay>();   // REPLAY / PHOTO MODE (w-replayphoto)

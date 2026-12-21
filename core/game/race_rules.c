@@ -901,9 +901,9 @@ void rx_rule_cannonball_update(rx_addr rule, float dt) {
     rx_addr d = U32(rule, 4);
     if (U32(U32(U32(d, 0x74), 0x1ac), 0x280) != 0) goto out;
     /* PORT ADDITION (free_ride_borders.h): Free Ride without borders: the cannonball spline is the Free Ride's boundary (the white-out and the
-     * put-back at its centre line); for this player it is never entered, and a section already entered (the option turned on inside it) is
+     * put-back at its centre line); for this player it is never entered (a mounted custom track's own band excepted: rx_frb_cannonball_for), and a section already entered (the option turned on inside it) is
      * left as the original leaves it (the sounds off, the white layer cut) */
-    const uint32_t open = rx_frb_for(player);
+    const uint32_t open = rx_frb_cannonball_for(player);   /* FREE RIDE TRACK BOUNDARY (map_scale.h): a custom track's own band stays */
     switch (U32(rule, 0x10)) {
     case 0: {
         int in_;

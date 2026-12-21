@@ -21,6 +21,7 @@
 #include "player_reset_completion.h"
 #include "loop_player.h"
 #include "free_ride_borders.h"
+#include "map_scale.h"
 #include "player_reset_gate.h"
 #include "player_reset_manual.h"
 #include "loop_vehicle.h"
@@ -368,6 +369,27 @@ void rx_player_update_crash_reset_timer(rx_addr p, float dt) {
 /* 0054f330 Player_CheckOutOfBounds (EAX = p): the vehicle (position +0xc0) outside the terrain's box by more than the margin
  * (terrain +0x44d8 / +0x44dc min x / z, +0x44e0 / +0x44e4 max x / z, +0x44f0 margin) -> 00550a20 (ESI = p) unless the mode is 2. */
 void rx_player_check_out_of_bounds(rx_addr p) {
+    /* PORT ADDITION (map_scale.h, FREE RIDE TRACK REGION): a custom track's own reset region (Untamed's freestyle crowd areas) */
+    if (rx_ms_track_region_count() && U32(0, G_MODE) != 2) {
+        const int r = rx_ms_track_region_check(p, PL_VEHICLE(p));
+        if (r == 1) {
+            __typeof__(&rx_player_reset_in_place) back = PL_CORE(0x00550920, rx_player_reset_in_place);
+            if (back) PL_AT(0, 0, 0x0054f3d2, back(p));
+            else pl_call0(0x00550920, (pl_in){.esi = p});
+            return;
+        }
+        if (r == 2) {
+            const rx_addr v = PL_VEHICLE(p);
+            const rx_addr sp1 = rx_sp();
+            rx_set_sp(pl_frame(sp1, 8, 0, 2));
+            const rx_addr g = pl_current_terrain(0x0054f361);
+            __typeof__(&rx_player_reset_out_of_bounds) reset = PL_CORE(0x00550a20, rx_player_reset_out_of_bounds);
+            if (reset) PL_AT(0, 0, 0x0054f3d2, reset(p));
+            else pl_call0(0x00550a20, (pl_in){.esi = p, .ecx = v + 0xc0, .eax = g});
+            rx_set_sp(sp1);
+            return;
+        }
+    }
     const rx_addr sp0 = rx_sp();
     rx_set_sp(pl_frame(sp0, 8, 0, 2));        /* push ebp; and esp, -8; push ecx; push esi */
     const rx_addr g = pl_current_terrain(0x0054f361);
@@ -959,7 +981,7 @@ void rx_player_update_camera(rx_addr p, float dt) {
             uint32_t inside = 0;
             const rx_addr sel = pl_player_driver(p, drv, 0, 0x0054c348);
             /* PORT ADDITION (free_ride_borders.h): without the Free Ride's boundary its cannonball band is plain ground for the camera too */
-            if (pl_rule7(sel, (pl_in){.edi = drv, .ebp = p}, 0x0054c34e) != 0 && !rx_frb_for(p)) {
+            if (pl_rule7(sel, (pl_in){.edi = drv, .ebp = p}, 0x0054c34e) != 0 && !rx_frb_cannonball_for(p)) {
                 __typeof__(&rx_cannonball_inside) f = PL_CORE(0x00519fa0, rx_cannonball_inside);
                 const rx_addr pos = PL_VEHICLE(p) + 0xc0;
                 uint32_t r;

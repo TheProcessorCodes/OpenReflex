@@ -282,11 +282,17 @@ namespace Reflex.Port.Content
         static bool Token(string s, params string[] tokens) => s.Split('_').Any(t => tokens.Contains(t));
 
 
+        /// MESH GROUND: the materials of the level's terrain parts (an imported world whose ground is mesh; filled by ReflexLevelContent's
+        /// scenery stage, empty on every other level). They get the shader variant _RFX_GROUND_TRACKS, which multiplies the tyre track
+        /// square of Rendering/ReflexRTBump.cs (_RfxGroundTracks) into the ground's colour, as the heightfield's shader does with RT_Bump.
+        public static readonly HashSet<string> GroundMaterials = new HashSet<string>(StringComparer.Ordinal);
+
         public static Material Create(ReflexLevelContent content, ReflexLevelContent.LevelMaterial lm, ReflexLevelContent.SceneryShaders shaders,
                                       Func<string, Dictionary<int, float>, Texture2D> textureFor, Func<string, Cubemap> cubeFor = null)
         {
             if (!shaders.scenery) return null;
             var m = new Material(shaders.scenery) { name = lm.name, hideFlags = HideFlags.DontSave };
+            if (lm.name != null && GroundMaterials.Contains(lm.name)) m.EnableKeyword("_RFX_GROUND_TRACKS");
             string ps = lm.pixelShader ?? "";
             var info = lm.shader;
             Templates.TryGetValue(ps, out var tpl);

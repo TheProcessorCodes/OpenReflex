@@ -1,12 +1,15 @@
 // GAME LIBRARY and CONNECT FOLDER, after Open Unleashed's MxaMainMenu.Library.cs / ShowInstall:
-//   library   the MX vs ATV REFLEX card (CONNECTED / NOT FOUND, the folder, CHANGE FOLDER), then the world cache: every world made from the
+//   library   the whole screen, edge to edge (w-importfull, OpenShell.ImportPages.cs): MX vs ATV REFLEX across the top (CONNECTED /
+//             NOT FOUND, the folder, its actions beside it), then the other games as a list of compact rows (a row says what the game
+//             brings, what of it is installed as counts, and has one button: IMPORT), then the world cache: every world made from the
 //             install (ReflexWorldFiles: <persistentDataPath>/ReflexCache/worlds/<version>), its event and setup, size and last ride,
 //             REBUILD (made again now from the install, with the build's progress; a world with a Vehicle Select choice is removed and
 //             made on its next ride) and REMOVE. Reached from the hub (GAME LIBRARY) and from options (GAME FOLDER).
-//   install   CONNECT FOLDER: first run with no install found, or CHANGE FOLDER. A folder browser that works with a gamepad (drives
-//             and places, then the folder's subfolders; a found install is marked), a path field (a pasted path, a file in the
-//             install, its Database folder: the install above it), the native folder dialog in the Editor; USE THIS FOLDER checks
-//             ReflexInstall's rule (MXReflex.exe and Database/) and saves it through ReflexInstall.Set.
+//   install   CONNECT FOLDER: first run with no install found, or CHANGE FOLDER. The whole screen: what to pick on the left, the
+//             folder browser on the right (FolderPane: works with a gamepad; drives and places beside the open folder's subfolders; a
+//             found install is marked), a path field (a pasted path, a file in the install, its Database folder: the install above
+//             it), the native folder dialog in the Editor; USE THIS FOLDER checks ReflexInstall's rule (MXReflex.exe and Database/)
+//             and saves it through ReflexInstall.Set.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -98,6 +101,14 @@ namespace Reflex.Port.OpenFrontEnd
     public sealed partial class OpenShell
     {
         bool _libraryFromMain;
+        /// The page that opened the library wants it back (the career modes page's GAME LIBRARY): DONE / BACK go there instead of the hub.
+        Action _libraryBack;
+        void LeaveLibrary()
+        {
+            var back = _libraryBack; _libraryBack = null;
+            if (back != null) { back(); return; }
+            if (_libraryFromMain) ShowMain(); else { ShowMain(); ShowOptions(Options.ReflexOptions.System); }
+        }
         VisualElement _cacheList; Label _cacheTotal;
         // a REBUILD in progress (the shell's own; the library shows its progress)
         ReflexWorldFiles _building; Task _buildTask; string _buildName; float _buildProgress; string _buildStatus = "";
@@ -108,56 +119,44 @@ namespace Reflex.Port.OpenFrontEnd
             _libraryFromMain = fromMain;
             Clear(Screen.Library, "import");
             _layer.AddToClassList("mxa-dim");
-            var box = OuUi.Div("mxa-panel mxa-install mxa-library", _layer);
-            box.name = "ou-game-library";
-            OuUi.Text("GAME LIBRARY", "mxa-screen-title", box);
+            var box = FullPage("ou-game-library", "GAME LIBRARY", "mxa-library");
             bool core = Reflex.Port.RxCore.Bridge.OpenReflexSelector.UseOpenReflex;
-            OuUi.Text(core ? "Extract your own Reflex assets into the client’s game files folder. Browse the organized index or open the folder at any time." : $"{OpenReflex.Name} reads everything it shows from your own MX vs ATV Reflex install, and makes each event's world from it once.", "mxa-install-text", box);
+            OuUi.Text(core ? $"{OpenReflex.Name} plays with your own games. Each is imported once from your own copy; your files are only read."
+                           : $"{OpenReflex.Name} reads everything it shows from your own MX vs ATV Reflex install, and makes each event's world from it once.", "mxa-install-text", box).style.whiteSpace = WhiteSpace.Normal;
+            if (core) OuUi.Text("Note: all game files are expected to be the USA versions.", "mxa-note", box).style.whiteSpace = WhiteSpace.Normal;
             var scroll = new ScrollView(ScrollViewMode.Vertical); scroll.AddToClassList("mxa-library-list"); box.Add(scroll);
             var list = scroll.contentContainer;
             string dir = ReflexInstall.Dir;
             bool ready = dir != null;
-            var card = OuUi.Div("mxa-library-card", list);
+            // the game itself: the whole width, its actions beside it
+            var card = OuUi.Div("mxa-library-card ou-lib-main", list);
             var copy = OuUi.Div("mxa-library-copy", card);
-            card.style.flexWrap = Wrap.Wrap;
-            copy.style.flexGrow = 1; copy.style.flexShrink = 1; copy.style.minWidth = 240;
             OuUi.Text("REQUIRED  ·  PC GAME FOLDER", "mxa-library-platform", copy);
             OuUi.Text("MX vs ATV REFLEX", "mxa-track-title", copy);
-            OuUi.Text(ready ? dir : "The folder that holds the game’s Database folder.", "mxa-library-description", copy);
-            OuUi.Text(ready ? $"CONNECTED  ·  {OpenContent.Events.Count} EVENTS{(OpenContent.Events.Any(e => e.dlc) ? "  ·  DLC FOUND" : "")}" : "GAME FOLDER NEEDED", "mxa-library-state", copy);
+            var where = OuUi.Text(ready ? dir : "The folder that holds the game’s Database folder.", "mxa-library-description", copy); where.style.whiteSpace = WhiteSpace.Normal; where.enableRichText = false;
+            var state = OuUi.Text(ready ? $"✓  CONNECTED  ·  {OpenContent.Events.Count} EVENTS{(OpenContent.Events.Any(e => e.dlc) ? "  ·  DLC FOUND" : "")}" : "GAME FOLDER NEEDED", "mxa-library-state", copy);
+            state.EnableInClassList("ou-lib-have", ready);
             if (core && ready && File.Exists(Path.Combine(dir, ReflexAssetImport.ExtractedMarker))) PackStatus(dir, copy);   // PACKED / LOOSE FILES and the folder's size (OpenShell.Pack.cs)
             string reportPath = ready ? Path.Combine(dir, "import-report.txt") : null;
             bool hasReport = core && reportPath != null && File.Exists(reportPath);
             if (hasReport)
-            {
+            {   // only what went wrong is said here; the counts are in the report (VIEW IMPORT REPORT)
                 string[] lines = File.ReadAllLines(reportPath);
-                long count = 0;
-                if (lines.Length > 0 && lines[0].StartsWith("Extracted assets: ", StringComparison.Ordinal)) long.TryParse(lines[0].Substring("Extracted assets: ".Length), out count);
                 var warnings = lines.Skip(2).Where(x => !string.IsNullOrWhiteSpace(x) && x != "No source data warnings.").ToList();
-                string summary = count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " assets imported.";
-                if (warnings.Count == 1 && warnings[0].StartsWith("SX_FresnoB was excluded", StringComparison.Ordinal)) summary += " One unused level could not be imported; see import-report.txt for details.";
-                else if (warnings.Count > 0) summary += " " + warnings.Count + " import " + (warnings.Count == 1 ? "warning" : "warnings") + "; see import-report.txt for details.";
                 // (w-gearmods) an optional DLC file the import left out says which and why here, not only in the report
-                foreach (var w in warnings.Where(x => x.StartsWith("Skipped ", StringComparison.Ordinal)).Take(3)) summary += "\n" + (w.Length > 260 ? w.Substring(0, 260) + "…" : w);
-                var note = OuUi.Text(summary, "mxa-note", copy); note.style.whiteSpace = WhiteSpace.Normal;
+                var skipped = warnings.Where(x => x.StartsWith("Skipped ", StringComparison.Ordinal)).Take(3).Select(w => w.Length > 260 ? w.Substring(0, 260) + "…" : w).ToList();
+                if (skipped.Count > 0) { var note = OuUi.Text(string.Join("\n", skipped), "mxa-note", copy); note.style.whiteSpace = WhiteSpace.Normal; note.enableRichText = false; }
             }
             var actions = OuUi.Div("ou-library-actions", card);
-            actions.style.flexDirection = FlexDirection.Column; actions.style.alignItems = Align.Stretch;
-            actions.style.width = 300; actions.style.flexShrink = 0; actions.style.marginTop = 4; actions.style.marginBottom = 4;
             VisualElement LibraryAction(string text, Action action, string name)
             {
                 var button = OuUi.Button(text, "mxa-secondary mxa-library-action", action, actions); button.name = name;
-                button.style.width = 300; button.style.minWidth = 300; button.style.height = 54; button.style.flexShrink = 0;
-                button.style.marginTop = 6; button.style.marginLeft = 0; button.style.marginRight = 0;
-                var label = button.Q<Label>(); if (label != null) { label.style.fontSize = 26; label.style.letterSpacing = 2; }
                 return button;
             }
             if (core)
             {   // (w-importflow) the game files on another drive, or missing
                 string moved = ReflexAssetImport.MovedDestination;
-                if (moved != null && Directory.Exists(moved) && ready && ReflexPaths.SamePath(moved, dir))
-                    OuUi.Text("ON " + ReflexAssetImport.PlaceName(moved).ToUpperInvariant() + "  ·  " + OpenReflex.Name + " LOOKS HERE FIRST (" + ReflexAssetImport.PointerName + ")", "mxa-library-state", copy).style.whiteSpace = WhiteSpace.Normal;
-                else if (moved != null && !Directory.Exists(moved))
+                if (moved != null && !Directory.Exists(moved))
                     OuUi.Text("Your imported game files were on " + moved + ", which isn't there now. Connect that drive and restart, or import again.", "mxa-error", copy).style.whiteSpace = WhiteSpace.Normal;
             }
             var change = LibraryAction(ready ? "CHANGE FOLDER" : core ? "IMPORT YOUR GAME" : "CONNECT FOLDER", () => { if (core && !ready) ShowImportWelcome(true); else ShowInstall(true); }, "ou-library-folder");
@@ -174,7 +173,14 @@ namespace Reflex.Port.OpenFrontEnd
                 else if (ready) PackAction(dir, LibraryAction);   // (experimental) PACK GAME FILES: OpenShell.Pack.cs
             }
 
-            if (ready) AliveLibraryCard(list);   // MX vs ATV ALIVE (OpenShell.AliveImport.cs)
+            if (ready)
+            {   // the other games: a list, one compact row and one button each (what a row says: OpenShell.<game>Import.cs)
+                OuUi.Text("MORE GAMES  ·  OPTIONAL", "mxa-dir-header", list);
+                var grid = OuUi.Div("ou-lib-list", list);
+                AliveLibraryCard(grid);
+                UntamedLibraryCard(grid);
+                UnleashedLibraryCard(grid);
+            }
             if (ready && !core)
             {
                 var head = OuUi.Div("ou-cache-head", list);
@@ -185,12 +191,12 @@ namespace Reflex.Port.OpenFrontEnd
             }
             var buttons = OuUi.Div("mxa-install-buttons", box);
             VisualElement done = null;
-            if (ready) done = OuUi.Button("DONE", "mxa-start", () => { if (_libraryFromMain) ShowMain(); else { ShowMain(); ShowOptions(Options.ReflexOptions.System); } }, buttons);
+            if (ready) done = OuUi.Button("DONE", "mxa-start", LeaveLibrary, buttons);
             done?.SetEnabled(true);
             if (done != null) done.name = "ou-library-done";
-            OuUi.Text(core ? "Individual assets are decompressed and grouped by type, database and package. Original executables, DLLs, installers and package payloads are excluded." : "Each world is about 40 to 60 MB; the cache keeps the " + ReflexWorldFiles.CacheKeep + " used last and makes any other again when it is ridden.", "mxa-note", box);
+            if (!core) OuUi.Text("Each world is about 40 to 60 MB; the cache keeps the " + ReflexWorldFiles.CacheKeep + " used last and makes any other again when it is ridden.", "mxa-note", box);
             _nav.DefaultItem = () => change;
-            _nav.OnCancel = () => { if (!ready) return false; if (_libraryFromMain) ShowMain(); else { ShowMain(); ShowOptions(Options.ReflexOptions.System); } return true; };
+            _nav.OnCancel = () => { if (!ready) return false; LeaveLibrary(); return true; };
             Hints(ready, null);
             _nav.Focus(done ?? change);
         }
@@ -257,6 +263,8 @@ namespace Reflex.Port.OpenFrontEnd
         {
             UpdateAssetImport();
             UpdateAliveImport();
+            UpdateUntamedImport();
+            UpdateUnleashedImport();
             if (_buildTask == null) return;
             if (!_buildTask.IsCompleted)
             {
@@ -294,87 +302,55 @@ namespace Reflex.Port.OpenFrontEnd
             bool curThere = !string.IsNullOrEmpty(cur) && ReflexFs.Within(2500, () => Directory.Exists(cur), out _);
             if (!curThere && !string.IsNullOrEmpty(cur) && ReflexInstall.Dir == null) savedMissing = "The saved game folder is not there now. " + ReflexPaths.NotFound(cur, PeekRoots());
             _installDir = curThere ? cur : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var box = OuUi.Div("mxa-panel mxa-install", _layer);
-            box.name = "ou-connect-folder";
             bool core = CoreImport;
-            OuUi.Text(core ? "FIND YOUR GAME FOLDER" : fromLibrary ? "GAME FOLDER" : "CONNECT FOLDER", "mxa-screen-title", box);
+            var box = FullPage("ou-connect-folder", core ? "MX vs ATV REFLEX  ·  FIND YOUR GAME FOLDER" : fromLibrary ? "GAME FOLDER" : "CONNECT FOLDER");
+            FullColumns(box, out var side, out var main);
+            var buttons = OuUi.Div("mxa-install-buttons", box);
             if (core)
             {
-                var t = OuUi.Text("Pick your MX vs ATV Reflex folder: the one with a folder named Database inside (it also has MXReflex.exe). " +
-                                  "Steam: right-click MX vs ATV Reflex > Manage > Browse local files shows it (usually ...\\steamapps\\common\\MX vs ATV Reflex); paste its address below. " +
-                                  "A folder " + OpenReflex.Name + " imported before (it has reflex-extracted-v1.txt) can be picked too. Your original install is only read.", "mxa-install-text", box);
-                t.style.whiteSpace = WhiteSpace.Normal;
+                SideText("Open your MX vs ATV Reflex folder: the one with a folder named Database inside (it also has MXReflex.exe). Folders marked  ✓  are the game.", side);
+                SideText("Steam: right-click MX vs ATV Reflex > Manage > Browse local files shows it (usually ...\\steamapps\\common\\MX vs ATV Reflex). You can paste its address into the box at the top.", side, "mxa-note");
+                SideText("A folder " + OpenReflex.Name + " imported before (it has reflex-extracted-v1.txt) can be picked too.", side, "mxa-note");
             }
             else
             {
-                OuUi.Text($"Point {OpenReflex.Name} at your MX vs ATV Reflex install: the folder that holds the game’s Database folder. Everything the game shows is read from there at run time; nothing of the game is copied.", "mxa-install-text", box);
-                if (!fromLibrary) OuUi.Text("No install was found (the saved folder, REFLEX_GAME_DIR, reflex-game-dir.txt beside the game, \"game files/Archive\" above it).", "mxa-error", box);
+                SideText($"Point {OpenReflex.Name} at your MX vs ATV Reflex install: the folder that holds the game’s Database folder. Everything the game shows is read from there at run time; nothing of the game is copied.", side);
+                if (!fromLibrary) SideText("No install was found (the saved folder, REFLEX_GAME_DIR, reflex-game-dir.txt beside the game, \"game files/Archive\" above it).", side, "mxa-error");
             }
-            var field = new TextField { value = _installDir };
-            field.name = "ou-install-path";
-            field.AddToClassList("mxa-path");
-            box.Add(field);
-            var status = OuUi.Text("", "mxa-install-status", box);
-            status.name = "ou-install-status"; status.style.whiteSpace = WhiteSpace.Normal;
-            var sv = new ScrollView(ScrollViewMode.Vertical); sv.AddToClassList("mxa-dir-list"); box.Add(sv);
-            var buttons = OuUi.Div("mxa-install-buttons", box);
-            VisualElement use = null;
-
-            void Refresh(string dir)
+            OuUi.Text("THE OPEN FOLDER", "mxa-dir-header", side);
+            var status = SideText("", side, "mxa-install-status");
+            status.name = "ou-install-status";
+            SideText("Your original install is only read.", side, "mxa-note");
+            var pane = BuildFolderPane(main, "ou-install-path", _installDir, new FolderPane
             {
-                _installDir = dir;
-                field.SetValueWithoutNotify(dir);
-                bool ok = ReflexInstall.IsInstall(dir);
-                status.text = ok ? (core && File.Exists(Path.Combine(dir, ReflexAssetImport.ExtractedMarker)) ? "✓  Imported game files: USE THEM" : "✓  MX vs ATV Reflex found here") : core ? ImportWhy(dir) : ReflexInstall.Why(dir);
-                status.EnableInClassList("mxa-ok", ok);
-                sv.contentContainer.Clear();
-                OuUi.Text("DRIVES & PLACES", "mxa-dir-header", sv.contentContainer);
-                foreach (var (path, label) in InstallPlaces())
+                installs = true,
+                folderMark = d => ReflexInstall.IsInstall(d) ? "✓" : null,
+                opened = dir =>
                 {
-                    var pp = path;
-                    var it = OuUi.Item(OuUi.Text(label + (ReflexInstall.IsInstall(pp) ? "   ✓" : ""), "mxa-dir", sv.contentContainer), () => Refresh(pp));
-                    it.EnableInClassList("mxa-dir-current", ReflexPaths.SamePath(pp, dir));
-                }
-                OuUi.Text("IN " + ShortPath(dir).ToUpperInvariant(), "mxa-dir-header", sv.contentContainer);
-                string parent = ReflexPaths.Parent(dir);
-                if (parent != null) OuUi.Item(OuUi.Text("←  ..", "mxa-dir", sv.contentContainer), () => Refresh(parent));
-                try
-                {
-                    foreach (var d in Directory.GetDirectories(dir).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
-                    {
-                        string name = Path.GetFileName(d);
-                        if (name.StartsWith(".") || ReflexMods.IsJunk(name)) continue;
-                        var dd = d; bool inst = ReflexInstall.IsInstall(d);
-                        var it = OuUi.Item(OuUi.Text(name + (inst ? "   ✓" : ""), "mxa-dir", sv.contentContainer), () => Refresh(dd));
-                        it.EnableInClassList("mxa-ok", inst);
-                    }
-                }
-                catch (Exception e) { OuUi.Text("This folder can't be read: " + e.Message, "mxa-error", sv.contentContainer); }
-            }
-
-            field.isDelayed = true;
-            field.RegisterValueChangedCallback(e =>
-            {
-                string target = ResolveTypedFolder(e.newValue, out string why);
-                if (target != null) Refresh(target);
-                else { status.text = why; status.RemoveFromClassList("mxa-ok"); field.SetValueWithoutNotify(_installDir); }
+                    _installDir = dir;
+                    bool ok = ReflexInstall.IsInstall(dir);
+                    status.text = ok ? (core && File.Exists(Path.Combine(dir, ReflexAssetImport.ExtractedMarker)) ? "✓  Imported game files: USE THEM" : "✓  MX vs ATV Reflex found here") : core ? ImportWhy(dir) : ReflexInstall.Why(dir);
+                    status.EnableInClassList("mxa-ok", ok);
+                },
+                // a pasted path, a file in the install, its Database folder: the install above it
+                typedFileIsFolder = true,
+                error = why => { status.text = why; status.RemoveFromClassList("mxa-ok"); },
             });
-            use = OuUi.Button(core ? "USE THIS FOLDER" : "USE THIS FOLDER", "mxa-start", () => TryUse(_installDir, status), buttons);
+            var use = OuUi.Button("USE THIS FOLDER", "mxa-start", () => TryUse(_installDir, status), buttons);
             use.name = "ou-install-use";
 #if UNITY_EDITOR
             OuUi.Button("BROWSE…", "mxa-secondary", () =>
             {
                 string p = UnityEditor.EditorUtility.OpenFolderPanel("MX vs ATV Reflex game data (the folder holding Database/)", _installDir, "");
-                if (!string.IsNullOrEmpty(p)) Refresh(p);
+                if (!string.IsNullOrEmpty(p)) pane.Open(p);
             }, buttons);
 #endif
             if (core) OuUi.Button("BACK", "mxa-secondary", () => { if (_imp != null) ShowImportFind(); else if (fromLibrary) ShowLibrary(_libraryFromMain); else ShowImportWelcome(false); }, buttons);
             else if (fromLibrary) OuUi.Button("BACK", "mxa-secondary", () => ShowLibrary(_libraryFromMain), buttons);
             else OuUi.Button("QUIT", "mxa-secondary", Quit, buttons);
-            Refresh(_installDir);
             if (savedMissing != null) status.text = savedMissing;
             DrivesChanged();
-            ScreenUpdate = () => { if (DrivesChanged()) { Refresh(_installDir); if (savedMissing != null) status.text = savedMissing; } };
+            ScreenUpdate = () => { if (DrivesChanged()) { pane.Reload(); if (savedMissing != null) status.text = savedMissing; } };
             _nav.OnCancel = () =>
             {
                 if (core) { if (_imp != null) ShowImportFind(); else if (_installFromLibrary) ShowLibrary(_libraryFromMain); else ShowImportWelcome(false); return true; }
@@ -454,6 +430,8 @@ namespace Reflex.Port.OpenFrontEnd
                 {
                     places.Add(("/", "DRIVE  Startup disk"));
                     if (Directory.Exists("/Volumes")) foreach (var v in Directory.GetDirectories("/Volumes").OrderBy(x => x)) if (!MacSystemVolumes.Contains(Path.GetFileName(v))) places.Add((v, "DRIVE  " + Path.GetFileName(v)));
+                    if (Application.platform == RuntimePlatform.LinuxPlayer)
+                        foreach (var v in InstallFinder.LinuxMounts(new SystemFinderFs(), Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))) places.Add((v, "DRIVE  " + Path.GetFileName(v)));
                 }
             }
             catch { }

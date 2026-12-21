@@ -192,7 +192,7 @@ namespace Reflex.Port.Platform
         }
 
         /// Writes the support ZIP and copies its path to the clipboard; returns the path.
-        public static string CreateReport(string folder = null)
+        public static string CreateReport(string folder = null, bool copyPath = true)
         {
             string dir = ReportFolder(folder);
             string zipPath = Path.Combine(dir, "Reflex-Report-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".zip");
@@ -269,7 +269,7 @@ namespace Reflex.Port.Platform
                 using (var w = new StreamWriter(e0.Open(), new UTF8Encoding(false))) w.Write(Redact(info.ToString()));
             }
             LastReport = zipPath;
-            try { GUIUtility.systemCopyBuffer = zipPath; } catch (Exception) { }
+            if (copyPath) try { GUIUtility.systemCopyBuffer = zipPath; } catch (Exception) { }
             ReflexCrashLog.WriteLine($"support report written: {Redact(zipPath)} ({included.Count} files)");
             return zipPath;
         }

@@ -335,6 +335,9 @@
 /* ---------------------------------------------------------------- the entries: a brand logo on the left, a chevron on the ones that lead down */
 
 .ou-frontend .ou-gcard-logo { width: 96px; height: 48px; flex-shrink: 0; margin: 0 16px 0 0; -unity-background-scale-mode: scale-to-fit; }
+/* NATION (GARAGE > RIDER > NAME & NUMBER): the flag left of a card's title; an empty slot for NONE */
+.ou-frontend .ou-gcard-flag { width: 56px; height: 42px; flex-shrink: 0; margin: 0 18px 0 0; }
+.ou-frontend .ou-gcard-flag-img { width: 100%; height: 100%; border-width: 1px; border-color: rgba(0, 0, 0, 0.45); }
 .ou-frontend .ou-gcard-chevron {
     flex-shrink: 0; margin: -6px 0 0 12px; padding: 0; font-size: 46px; color: rgba(224, 224, 200, 0.55);
     -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal;
@@ -348,3 +351,220 @@
 
 /* dark glass over the 3D compound: the rider and the bike stay visible beside it */
 .ou-frontend.mxa-root .mxa-layer .ou-garage-panel { background-color: rgba(10, 18, 20, 0.86); }
+
+/* ---------------------------------------------------------------- the vehicle list's filter bar (OpenShell.GarageFilters.cs): SOURCE and CLASS
+   chips after the track browser's (.ou-chip), in the garage panel's scale; the one on is orange, the focused one gold */
+
+.ou-frontend .ou-gfilters { flex-shrink: 0; margin: 2px 6px 6px 2px; }
+.ou-frontend .ou-gfilter-row { flex-direction: row; flex-wrap: wrap; align-items: flex-start; flex-shrink: 0; margin: 0 0 2px 0; }
+.ou-frontend .ou-gfilter-row > .ou-spacer { flex-grow: 1; }
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip-sort { margin-right: 0; }
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip {
+    flex-direction: row; align-items: center; flex-shrink: 0; flex-grow: 0; height: 36px; min-width: 0; margin: 0 6px 6px 0; padding: 0 10px 0 8px;
+    border-radius: 0; border-width: 0; border-left-width: 4px; border-left-color: rgba(204, 95, 41, 0); background-color: rgba(255, 255, 255, 0.09);
+    translate: 0 0; transition-property: background-color, border-left-color; transition-duration: 0.12s;
+}
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip > .mxa-button-label {
+    flex-grow: 0; margin: -2px 0 0 0; padding: 0; font-size: 21px; letter-spacing: 2px; color: rgb(236, 235, 220); white-space: nowrap; text-shadow: 0 0 0 rgba(0, 0, 0, 0);
+    -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal;
+}
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip > .ou-gfchip-n {
+    margin: -1px 0 0 8px; padding: 0; font-size: 18px; letter-spacing: 1px; color: rgba(236, 235, 220, 0.55);
+    -unity-font-definition: url("Fonts/BarlowCondensed-SemiBold.ttf"); -unity-font-style: normal;
+}
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip:hover { background-color: rgba(255, 255, 255, 0.18); }
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip-none > .mxa-button-label { color: rgba(236, 235, 220, 0.42); }
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip-none > .ou-gfchip-n { color: rgba(236, 235, 220, 0.30); }
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip-on { background-color: rgb(204, 95, 41); border-left-color: rgb(14, 15, 15); }
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip-on > .mxa-button-label { color: rgb(14, 15, 15); }
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip-on > .ou-gfchip-n { color: rgba(14, 15, 15, 0.72); }
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip:focus { background-color: rgb(226, 172, 64); border-left-color: rgb(14, 15, 15); }
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip:focus > .mxa-button-label { color: rgb(14, 15, 15); }
+.ou-frontend.mxa-root .mxa-layer .ou-gfchip:focus > .ou-gfchip-n { color: rgba(14, 15, 15, 0.72); }
+
+/* nothing listed: why, and the way back to every vehicle */
+.ou-frontend .ou-gempty {
+    flex-shrink: 0; margin: 10px 6px 0 2px; padding: 20px 20px 22px 20px; border-left-width: 6px; border-left-color: rgb(204, 95, 41);
+    background-color: rgba(18, 20, 25, 0.84);
+}
+.ou-frontend .ou-gempty-title {
+    margin: 0; padding: 0; font-size: 34px; letter-spacing: 2px; color: rgb(236, 235, 220); white-space: normal;
+    -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal;
+}
+.ou-frontend .ou-gempty > .ou-gempty-text { margin: 8px 0 16px 0; }
+.ou-frontend.mxa-root .mxa-layer .ou-gempty-clear { align-self: flex-start; }
+
+/* ---------------------------------------------------------------- CUSTOM rim colours (issue #50: OpenShell.RimPicker.cs) */
+
+/* the CUSTOM card's colour chip (no colour yet: a gold ring) */
+.ou-frontend .ou-rim-cardchip {
+    width: 40px; height: 40px; flex-shrink: 0; margin: 0 14px 0 0; border-radius: 20px;
+    border-width: 3px; border-color: rgba(255, 255, 255, 0.85);
+}
+.ou-frontend .ou-rim-cardchip-any { border-color: var(--ou-gold); background-color: rgba(255, 255, 255, 0.08); }
+.ou-frontend .ou-gcard:focus > .ou-rim-cardchip { border-color: rgb(14, 15, 15); }
+
+/* the colour in view */
+.ou-frontend .ou-rim-head { flex-direction: row; align-items: center; flex-shrink: 0; margin: 0 6px 6px 2px; padding: 10px 12px; border-radius: 4px; background-color: rgba(18, 20, 25, 0.84); }
+.ou-frontend .ou-rim-chip { width: 84px; height: 84px; flex-shrink: 0; margin-right: 18px; border-radius: 42px; border-width: 4px; border-color: rgba(255, 255, 255, 0.9); }
+.ou-frontend .ou-rim-head-copy { flex-grow: 1; flex-shrink: 1; min-width: 0; }
+.ou-frontend .ou-rim-name {
+    font-size: 30px; color: rgb(255, 255, 255); margin: 0; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    -unity-font-definition: url("Fonts/BarlowCondensed-ExtraBoldItalic.ttf"); -unity-font-style: normal;
+}
+.ou-frontend .ou-rim-hex {
+    font-size: 20px; letter-spacing: 2px; color: var(--ou-muted); margin: 0; padding: 0;
+    -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal;
+}
+
+/* the swatches: eight to a row */
+.ou-frontend .ou-rim-swatches { flex-direction: row; flex-wrap: wrap; flex-shrink: 0; margin: 0 6px 8px 2px; }
+.ou-frontend .ou-rim-swatch {
+    width: 62px; height: 52px; margin: 0 8px 8px 0; border-radius: 4px;
+    border-width: 3px; border-color: rgba(255, 255, 255, 0.16);
+    transition-property: translate, border-color; transition-duration: 0.12s; transition-timing-function: ease-out-cubic;
+}
+.ou-frontend .ou-rim-swatch:hover { border-color: rgba(255, 255, 255, 0.6); }
+.ou-frontend .ou-rim-swatch:focus { border-color: rgb(255, 255, 255); translate: 0 -4px; }
+.ou-frontend .ou-rim-swatch-on {
+    display: none; position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 8px;
+    background-color: rgb(255, 255, 255); border-width: 3px; border-color: rgb(14, 15, 15);
+}
+.ou-frontend .ou-rim-swatch-picked { border-color: var(--ou-gold); }
+.ou-frontend .ou-rim-swatch-picked > .ou-rim-swatch-on { display: flex; }
+
+/* a channel's row: ‹ the bar (its ramp) › and the number box */
+.ou-frontend .ou-rimc-row { height: 64px; }
+.ou-frontend .ou-rimc-label { min-width: 96px; }
+.ou-frontend .ou-rimc-value { flex-grow: 1; align-items: center; }
+.ou-frontend .ou-rimc-track {
+    flex-grow: 1; height: 18px; margin: 0 12px; border-radius: 9px;
+    border-width: 2px; border-color: rgba(255, 255, 255, 0.25);
+    -unity-background-scale-mode: stretch-to-fill;
+}
+.ou-frontend .ou-rimc-thumb {
+    position: absolute; top: -7px; width: 26px; height: 26px; margin-left: -13px; border-radius: 13px;
+    background-color: rgb(246, 246, 244); border-width: 3px; border-color: rgba(14, 15, 15, 0.85);
+}
+.ou-frontend .mxa-row.ou-rimc-row:focus .ou-rimc-track { border-color: rgb(14, 15, 15); }
+.ou-frontend .mxa-row.ou-rimc-row:focus .ou-rimc-thumb { background-color: rgb(14, 15, 15); border-color: rgb(246, 246, 244); }
+.ou-frontend .mxa-row .ou-gnumber.mxa-rider-name.ou-rimc-field { width: 96px; margin: 0 0 0 6px; }
+
+/* VEHICLE TUNING: the line about the row in hand, on the stage above the model card (OpenShell.Garage.cs GarageStatus) */
+.ou-frontend .ou-garage .ou-gstage-note {
+    flex-shrink: 0;
+    margin: 0 0 8px 0;
+    padding: 14px 26px;
+    font-size: 24px;
+    letter-spacing: 1px;
+    white-space: normal;
+    color: var(--ou-text);
+    background-color: rgba(8, 10, 10, 0.72);
+    border-left-width: 5px;
+    border-left-color: var(--oc-orange);
+    -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf");
+    -unity-font-style: normal;
+    text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.85);
+}
+
+/* ---------------------------------------------------------------- the RIDER branch: a page over the whole screen (OpenShell.RiderStudio.cs).
+   The level's title on an orange bar across the top; its entries on the left, abreast where they are plain cards; the rider alone on the
+   right, on a plain page that covers the menu world (no vehicle, no compound). The hint band lies over the page's foot. */
+
+.ou-frontend.mxa-root .mxa-layer .ou-rs {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0; flex-direction: column; flex-grow: 0;
+    padding: 80px 0 100px 64px; background-color: rgb(12, 20, 22);
+}
+.ou-frontend.mxa-root .mxa-layer .ou-rs-title {
+    position: absolute; left: 0; right: 0; top: 0; height: 64px; padding: 0 64px; flex-direction: row; align-items: center;
+    background-color: var(--oc-orange);
+}
+.ou-frontend.mxa-root .mxa-layer .ou-rs-title-text {
+    flex-grow: 1; flex-shrink: 1; min-width: 0; margin: -4px 0 0 0; padding: 0; font-size: 50px; letter-spacing: 1px; color: var(--oc-ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 0 rgba(0, 0, 0, 0);
+    -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal;
+}
+/* who is on the page: the number, the name and the credits at the bar's right end */
+.ou-frontend.mxa-root .mxa-layer .ou-rs-who { flex-direction: row; align-items: center; flex-shrink: 0; margin: 0 0 0 24px; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-who-number, .ou-frontend.mxa-root .mxa-layer .ou-rs-who-name {
+    margin: -4px 0 0 0; padding: 0; font-size: 40px; letter-spacing: 1px; white-space: nowrap; text-shadow: 0 0 0 rgba(0, 0, 0, 0);
+    -unity-font-definition: url("Fonts/BarlowCondensed-ExtraBoldItalic.ttf"); -unity-font-style: normal;
+}
+.ou-frontend.mxa-root .mxa-layer .ou-rs-who-number { color: rgb(255, 244, 228); margin-right: 12px; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-who-name { color: var(--oc-ink); }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-who > .ou-stage-credits { margin: 0 0 0 20px; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-cols { flex-direction: row; flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-height: 0; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-menu { flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-width: 0; }
+
+/* the head: BACK and the way down, the VEHICLE / RIDER switch at the right end */
+.ou-frontend.mxa-root .mxa-layer .ou-rs-head { margin: 0 0 12px 0; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-head > .ou-gcrumb-row { height: 52px; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-head .ou-gup { height: 40px; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-head .ou-spacer { flex-grow: 0; width: 16px; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-tabs { width: 420px; flex-shrink: 0; margin: 0; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-head > .ou-glevel-sub { margin: 4px 0 0 2px; }
+
+/* the entries */
+.ou-frontend.mxa-root .mxa-layer .ou-rs-rows { flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-height: 0; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-grid { flex-direction: row; flex-wrap: wrap; align-items: stretch; align-content: flex-start; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-grid > * { flex-basis: 100%; flex-grow: 0; flex-shrink: 1; }   /* (headings, notes: a line of their own, their margins inside it) */
+.ou-frontend.mxa-root .mxa-layer .ou-rs-grid > .ou-gcard { flex-basis: auto; flex-shrink: 0; width: 48.4%; min-height: 90px; margin: 0 1.4% 8px 0; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-grid.ou-rs-cols3 > .ou-gcard { width: 31.8%; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-grid > .mxa-main-button { flex-basis: auto; width: 48.4%; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-rows.ou-rs-single { max-width: 1000px; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs .ou-gcard-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* the foot: the status line, then TEST RIDE and DONE at their own width */
+.ou-frontend.mxa-root .mxa-layer .ou-rs-foot { flex-direction: row; align-items: center; flex-shrink: 0; padding: 10px 0 0 0; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-foot > .ou-garage-status { flex-grow: 1; flex-shrink: 1; min-width: 0; margin: 0 16px 0 4px; white-space: normal; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-foot > .ou-garage-actions { width: 600px; flex-shrink: 0; padding: 0; }
+
+/* the rider */
+.ou-frontend.mxa-root .mxa-layer .ou-rs-stage {
+    width: 31%; min-width: 400px; flex-shrink: 0; margin: -16px 0 -100px 28px; overflow: hidden;
+    background-color: rgba(255, 255, 255, 0.03); border-left-width: 2px; border-left-color: var(--oc-line);
+}
+.ou-frontend.mxa-root .mxa-layer .ou-rs-glow { position: absolute; left: -18%; right: -18%; top: 10%; bottom: 8%; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-view { position: absolute; left: 0; right: 0; top: 0; bottom: 100px; }
+/* across the view's top: the mouse's hint on the left, AUTO TURN on the right */
+.ou-frontend.mxa-root .mxa-layer .ou-rs-top { position: absolute; left: 22px; right: 14px; top: 10px; height: 34px; flex-direction: row; align-items: center; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-hint {
+    flex-grow: 1; flex-shrink: 1; min-width: 0; margin: 0 12px 0 0; padding: 0; font-size: 17px; letter-spacing: 3px; color: var(--oc-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    -unity-text-align: middle-left; text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.85);
+    -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal;
+}
+.ou-frontend.mxa-root .mxa-layer .ou-rs-spin {
+    flex-direction: row; align-items: center; flex-shrink: 0; height: 34px; padding: 0 10px 0 8px; background-color: rgba(8, 10, 10, 0.55);
+    transition-property: background-color; transition-duration: 0.12s;
+}
+.ou-frontend.mxa-root .mxa-layer .ou-rs-spin:hover { background-color: rgba(255, 255, 255, 0.14); }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-spin-box {
+    width: 20px; height: 20px; margin: 0 8px 0 0; align-items: center; justify-content: center;
+    border-width: 2px; border-color: rgba(236, 235, 220, 0.7); background-color: rgba(0, 0, 0, 0.3);
+}
+.ou-frontend.mxa-root .mxa-layer .ou-rs-spin-check {
+    display: none; margin: -3px 0 0 0; padding: 0; font-size: 18px; color: var(--oc-ink); -unity-text-align: middle-center; text-shadow: 0 0 0 rgba(0, 0, 0, 0);
+    -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal;
+}
+.ou-frontend.mxa-root .mxa-layer .ou-rs-spin-on .ou-rs-spin-box { background-color: var(--oc-orange); border-color: var(--oc-orange); }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-spin-on .ou-rs-spin-check { display: flex; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-spin-label {
+    margin: -2px 0 0 0; padding: 0; font-size: 18px; letter-spacing: 2px; color: rgb(236, 235, 220); white-space: nowrap; text-shadow: 0 0 0 rgba(0, 0, 0, 0);
+    -unity-font-definition: url("Fonts/BarlowCondensed-Bold.ttf"); -unity-font-style: normal;
+}
+.ou-frontend.mxa-root .mxa-layer .ou-rs-spin-key { flex-direction: row; align-items: center; margin: 0 0 0 6px; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-spin-held { opacity: 0.45; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-bottom { position: absolute; left: 0; right: 0; bottom: 100px; padding: 0 18px 14px 22px; text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.85); }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-card { padding: 10px 16px 12px 16px; background-color: rgba(8, 10, 10, 0.62); border-left-width: 5px; border-left-color: var(--oc-orange); }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-card > .ou-stage-model-name { font-size: 40px; margin: -4px 0 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-card > .ou-stage-badges { flex-wrap: wrap; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-card > .ou-stage-badges > .ou-badge { margin-bottom: 4px; }
+/* the VEHICLE branch's page: the same, the vehicle alone in a wider view, its bars in its card */
+.ou-frontend.mxa-root .mxa-layer .ou-rs-vehicle .ou-rs-stage { width: 42%; min-width: 520px; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-card > .ou-rs-stats { flex-direction: row; flex-wrap: wrap; align-items: flex-end; margin: 6px 0 0 0; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-card > .ou-rs-stats > .ou-gstat { margin: 4px 14px 0 0; }
+.ou-frontend.mxa-root .mxa-layer .ou-rs-bottom > .ou-gstage-note { font-size: 19px; margin-bottom: 8px; }
+
+/* a garage list's search bar (OpenShell.GarageSearch.cs): the browser's box, the list's whole width */
+.ou-frontend .ou-gsearch { width: auto; flex-shrink: 0; margin: 2px 6px 8px 2px; }
+.ou-frontend .ou-gfilters > .ou-gsearch { margin: 0 0 8px 0; }

@@ -187,7 +187,7 @@ namespace Reflex.Port.OpenFrontEnd
                 var row = BoardRow(scroll, spec, value);
                 row.name = "result-slot-" + value.slot;   // (rows perform no action: keyboard / gamepad focus scrolls the table)
                 rowBySlot[value.slot] = row;
-                row.RegisterCallback<FocusInEvent>(_ => scroll.ScrollTo(row));
+                row.RegisterCallback<FocusInEvent>(_ => OuUi.ScrollToFocused(scroll, row));
                 if (value.you) local = row;
                 rows.Add(row);
             }
@@ -197,18 +197,21 @@ namespace Reflex.Port.OpenFrontEnd
             // RESTORED CONTENT (championship weekend): a stage has no RACE AGAIN; CONTINUE WEEKEND (and BACK) shows the weekend card over the world
             // (ChampWeekendFlow: the standings, then the next stage loads in this scene)
             bool champStage = ChampWeekendFlow.InStage;
-            var again = champStage ? null : Button(spec.againLabel, "results-again", () => Confirm(true), actions);
+            // EXPANDED CAREER: a championship round has no RACE AGAIN either; CONTINUE CHAMPIONSHIP (and BACK) makes the result final (CareerExFlow)
+            bool careerRound = CareerExFlow.InRound(runtime);
+            // (online) the round is the host's session: RACE AGAIN would restart this rider's world alone, so the next race starts from the lobby
+            var again = champStage || careerRound ? null : Button(spec.againLabel, "results-again", () => Confirm(true), actions);
             // PostEventMenu:Start: HIGHLIGHT REEL (EventHasReplay: the races' end-of-race replay, which plays behind this page), between CONTINUE and RESTART
             var reel = ReelOffered ? Button("HIGHLIGHT REEL", "results-reel", ShowReel, actions) : null;
             // REPLAY (OPEN REFLEX's REPLAY / PHOTO MODE, Reflex.Port.Replay): the race as recorded, its own cameras; not the original's reel
             var replay = replayForShowcase || Reflex.Port.Replay.ReflexReplay.Offered(runtime) ? Button("REPLAY", "results-replay", OpenReplay, actions) : null;
-            var menu = champStage ? Button("CONTINUE WEEKEND", "results-menu", ContinueWeekend, actions) : Button("RETURN TO MENU", "results-menu", () => Confirm(false), actions);
+            var menu = champStage ? Button("CONTINUE WEEKEND", "results-menu", ContinueWeekend, actions) : careerRound ? Button("CONTINUE CHAMPIONSHIP", "results-menu", ContinueCareerEx, actions) : Button("RETURN TO MENU", "results-menu", () => Confirm(false), actions);
             var column = new List<VisualElement>(); if (again != null) column.Add(again); if (reel != null) column.Add(reel); if (replay != null) column.Add(replay); column.Add(menu);
             OuWidgets.LinkColumn(column);
             foreach (var r in rows) ((OuNavItem)r.userData).right = column[0];
             foreach (var button in column) ((OuNavItem)button.userData).left = local ?? (rows.Count > 0 ? rows[0] : null);
             OuMotion.Enter(side, 0.05f, 0.02f, true); OuMotion.Enter(scroll.contentContainer, 0.03f, 0.12f);
-            Focus(focusName == "results-again" && again != null ? again : focusName == "results-menu" ? menu : focusName == "results-reel" && reel != null ? reel : focusName == "results-replay" && replay != null ? replay : column[0]);
+            Focus(focusName == "results-again" && again != null ? again : focusName == "results-menu" ? menu : focusName == "results-reel" && reel != null ? reel : focusName == "results-replay" && replay != null ? replay : champStage || careerRound ? menu : column[0]);   // (a weekend stage has no RACE AGAIN: its first choice is CONTINUE WEEKEND, not the reel)
             if (local != null)
             {
                 scroll.schedule.Execute(() => scroll.ScrollTo(local)).ExecuteLater(60);
@@ -273,9 +276,10 @@ namespace Reflex.Port.OpenFrontEnd
         }
         internal static VisualElement BoardRow(VisualElement parent, OwnResultsSpec spec, OwnResultsRow value)
         {
-            var row = OuUi.Item(OuUi.Div("ou-board-row" + (value.you ? " ou-board-you" : ""), parent), null);
+            var row = OuUi.Item(OuUi.Div("ou-board-row" + (value.you || value.you2 ? " ou-board-you" : ""), parent), null);
             var rank = OuUi.Text(value.rank > 0 ? value.rank.ToString() : "-", "ou-board-rank ou-display" + (value.rank >= 1 && value.rank <= 3 ? " ou-board-rank-" + value.rank : ""), row);
             rank.enableRichText = false;
+            OuFlags.Add(row, value.nation, "ou-board-flag");
             OuUi.Text(value.name, "ou-board-name ou-board-cell", row).enableRichText = false;
             for (int i = 0; i < spec.columns.Count; i++) OuUi.Text(i < value.cells.Length ? value.cells[i] : "", spec.columns[i].css + " ou-board-cell", row).enableRichText = false;
             return row;
@@ -284,8 +288,9 @@ namespace Reflex.Port.OpenFrontEnd
         {
             if (!Interactive) return true;
             if (page == "results" && ChampWeekendFlow.InStage) ContinueWeekend();   // (a championship stage: BACK goes on to the weekend card too)
+            else if (page == "results" && CareerExFlow.InRound(runtime)) ContinueCareerEx();   // (an expanded career round: BACK goes on too)
             else if (page == "restart") ShowResults("results-again");
-            else if (page == "quit") ShowResults("results-menu");
+            else if (page == "quit" || page == "careerex-save") ShowResults("results-menu");
             else if (page == "reel") ShowResults("results-reel");   // PostEventHighlight:OnBackKeypress: TravelBack to the post event menu
             return true;
         }
@@ -348,6 +353,40 @@ namespace Reflex.Port.OpenFrontEnd
             CloseForWorldChange();
             try { ChampWeekendFlow.StageOver(owner); }
             catch (Exception e) { if (owner) owner.ReportOwnResultsFailure("Could not show the weekend standings: " + e.Message); }
+        }
+
+        // EXPANDED CAREER: the round's result is final: recorded (CareerExFlow.Record), then the menus settle and pay it. A result that
+        // cannot be saved keeps the page: RESULT NOT SAVED, TRY AGAIN or LEAVE WITHOUT IT (the round stays next).
+        void ContinueCareerEx()
+        {
+            if (!Interactive) return;
+            string why = CareerExFlow.Record(snapshot);
+            if (why != null) { CareerExNotSaved(why); return; }
+            LeaveCareerEx(true);
+        }
+        void LeaveCareerEx(bool recorded)
+        {
+            if (!Interactive) return;
+            committed = true;
+            var owner = runtime;
+            CloseForWorldChange();
+            try { CareerExFlow.Leave(recorded); }
+            catch (Exception e) { if (owner) owner.ReportOwnResultsFailure("Could not leave the championship round: " + e.Message); }
+        }
+        void CareerExNotSaved(string why)
+        {
+            ResetPage("careerex-save", "RESULT NOT SAVED", "CHAMPIONSHIP");
+            var area = OuWidgets.Dialog(overlay);
+            OuUi.Text("CHAMPIONSHIP", "ou-eyebrow2 ou-label", area);
+            Text("RESULT NOT SAVED", "ou-dialog-title ou-display", area);
+            Text("This round's result could not be saved (" + why + "). Try again, or leave without it: the round is not counted and stays next.", "ou-dialog-lead", area);
+            var row = OuUi.Div("ou-button-row", area);
+            var retry = Button("TRY AGAIN", "results-careerex-retry", ContinueCareerEx, row);
+            var leave = Button("LEAVE WITHOUT IT", "results-careerex-leave", () => LeaveCareerEx(false), row);
+            OuWidgets.LinkRow(new[] { retry, leave });
+            overlay.pickingMode = PickingMode.Position;
+            OuMotion.Fade(overlay);
+            Focus(retry);
         }
 
         void RestoreLease()

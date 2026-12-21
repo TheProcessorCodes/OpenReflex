@@ -1,0 +1,72 @@
+# the converter end to end: the track builder and everything it runs; repo-relative paths, one per line
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxBuildTrack.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxPackage.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxLzxEncoder.cs
+# the assembly parts
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxBase.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxBuildAssets.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxTuff.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxWater.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxDirtLook.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxGroundOverlay.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxResetZones.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxScreens.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFreestyle.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFreestyle.Ramps.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFreestyle.Fit.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxAds.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxSplitGate.cs
+# the stages S1-S8
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxLevel.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFmxBounds.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFmxPerimeter.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxTerrainStage.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxImaging.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxMeshes.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxCollision.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxShaderProg.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxMaterials.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxTextures.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxEntities.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxRace.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxTdf07.cs
+# the nationals frame (DESIGN 24): shift, crop, inner mask, tdf shift and edge pull
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxNational.cs
+# the race-line tuning of a national (DESIGN 24.17 / 24.21): AI limits, off-track window, no-respawn flags, finish pull, shortcut markers
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxAiLimits.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxLapPacing.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxStartPack.cs
+# the national scenery (DESIGN 24.9, 24.12, 24.23, 24.55, 24.62): national water, the backdrop beyond the HF square, the forest and its stock
+# species, the Untamed sky and light, the terrain parts drawn like the heightfield (and the heightfield kept under them: DESIGN 24.64 / 24.65)
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxWater.Nat.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxBackdrop.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxForest.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxForest.Species.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxForest.Own.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxSkyEnv.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxPartLook.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxPartLook.Track.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxHfUnder.cs
+# the life of a free ride world (plan-option3 parts C and D): the roam line, the activity areas, the animated entities
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFrLife.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFrRoad.cs
+# the events' race lines for the roaming riders of a free ride world (plan-option3 part I)
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFrLines.cs
+# the animated models of a free ride world (plan-option3 part G): nodes and skin kept, anims, the props / flag people / camera men placed
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFrAnim.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFrBehave.cs
+# the supermoto and waypoint race dressing of a free ride world (plan-option3 part F)
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFrDress.cs
+# the sounds of a free ride world (plan-option3 part E): the ambient emitters and the moving entities' sounds, beside the track
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxFrSound.cs
+# the worn race line (UNTAMED_NATIONALS.md M14): Bedford's rut bump layers along the ride path
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxRuts.cs
+# the event courses (plan-event-tracks.md): supermoto and opencross lap races cut out of their world as national race slots
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxEvent.cs
+# the authored oval (clearwater-oval): a race line measured on Clearwater's pavement, for a course Untamed never raced
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxAuthored.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxAuthored.Guide.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxAuthored.Waypoint.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxAuthored.Path.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UxAuthored.Markers.cs
+tests/untamed_convert/check/Walls.cs

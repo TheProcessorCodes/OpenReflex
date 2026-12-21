@@ -13,11 +13,14 @@
 // shows the equipped setup again; A equips it (or buys it, behind the purchase dialog). The equipped choice is marked at every level.
 // Every change goes through ReflexProfile / CoreGarageProfile (the game's own tables, saved at once). The stage (OpenGarageStage): drag /
 // right stick turns it, wheel / triggers zoom; T / X is the TEST RIDE (OpenShell.TestRide.cs).
+// The RIDER branch (RIDER and every level under it) is a page of its own over the whole screen: the same levels and entries, laid out
+// abreast on the left, the rider alone on the right, no vehicle and no compound (OpenShell.RiderStudio.cs).
 // Test hooks: garage-h-vehicle / garage-h-rider / garage-h-pro (home), garage-up (the header's BACK), garage-tab-0 / garage-tab-2 (the RIDER /
 // VEHICLE switch, class ou-gtab-on), garage-gear-<type>, garage-part-<type>, garage-line-<product>, garage-item-<id>, garage-class-<type> /
 // garage-class-all / garage-class-mods, garage-vehicle-<PlayerVehicleId> (EQUIPPED pill), garage-model-<id>, garage-mod-<model>-<n>,
 // garage-own-rider, garage-pro-<rider>-<vehicle>, garage-tuning-<n>, garage-unlock-everything, garage-name / garage-jersey-name /
 // garage-number, garage-motocard, garage-back; GarageCurrentTab / GaragePath / GarageTitle; MoveGarageTuning.
+// The vehicle list's SOURCE / CLASS / SORT filters (garage-filter-*, garage-class-own-<class>, garage-class-alive): OpenShell.GarageFilters.cs.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -38,6 +41,9 @@ namespace Reflex.Port.OpenFrontEnd
         {
             var row = FeGarageData.Unique("VehicleModel", "VehicleModelId", model);
             string title = OpenGarageData.Title(FeGarageData.ProductOfAsset(FeTables.I(row, "StoreAssetId")), "BIKE").ToUpperInvariant();
+            // a bike mod active on the model keeps its own choice (EngineSoundPacks: EngineSound.Mod.<modId>): the row names the mod
+            var mod = BikeMods.Find(EngineSoundPacks.ActiveMod(model));
+            if (mod != null && !string.IsNullOrEmpty(mod.name)) title = mod.name.ToUpperInvariant();
             EngineSoundPicker.Row(container, model, "ENGINE SOUND  ·  " + title, "garage-engine-sound");
         };
     }
@@ -46,16 +52,22 @@ namespace Reflex.Port.OpenFrontEnd
     {
         /// Where ShowGarage(int) opens the garage (the old tab numbers keep their meaning: the level a player finds that tab's rows on).
         public const int GarageRider = 0, GarageProRiders = 1, GarageVehicle = 2, GarageGear = 3, GarageParts = 4, GarageTuning = 5, GarageHome = 6, GarageIdentity = 7,
-                         GarageRiderPresets = 8, GarageBikePresets = 9;
-        public const int GarageTabCount = 10;
+                         GarageRiderPresets = 8, GarageBikePresets = 9, GarageNation = 10;
+        public const int GarageTabCount = 11;
 
         /// The levels of the drill-down.
-        enum GKind { Home, Rider, Identity, GearSection, GearLine, ProRiders, Vehicle, Classes, Models, PartSection, PartLine, Tuning, RiderPresets, BikePresets, Preset }
+        enum GKind { Home, Rider, Identity, GearSection, GearLine, ProRiders, Vehicle, Classes, Models, PartSection, PartLine, Tuning, RiderPresets, BikePresets, Preset, RimPicker, Nation, BikeTable, PlateColor }
 
         /// One level on the way down: what it shows (a, b: its gear / part type, product line, vehicle class) and the entry last focused on it.
         sealed class GLevel
         {
             public GKind kind; public int a = -1, b = -1; public string focus;
+            /// The game chip that is on in the level's list (null: ALL; not part of the path: OpenShell.GarageGames.cs).
+            public string chip;
+            /// The level was built once (a vehicle list built again keeps its game chip: OpenShell.GarageFilters.cs).
+            public bool entered;
+            /// The level's search text (OpenShell.GarageSearch.cs; not part of the path).
+            public string query;
             public GLevel(GKind kind, int a = -1, int b = -1, string focus = null) { this.kind = kind; this.a = a; this.b = b; this.focus = focus; }
             public override string ToString() => (int)kind + "," + a + "," + b + "," + (focus ?? "");
             public static GLevel Parse(string s)
@@ -76,6 +88,7 @@ namespace Reflex.Port.OpenFrontEnd
         OpenGarageStage garageStage;
         ScrollView garageScroll;
         VisualElement garageRows, garageView, garageIdBlock, garageStats, garageDialog, garageBadges, garageHead;
+        VisualElement garageTitleBar;   // the orange bar with the level's name (a level may put a button on its right end: VEHICLE TUNING's COMPARISON TABLE)
         Label garageStatus, garageName, garageNumber, garageSub, garageMake, garageModelName, garageCredits, garageHint, garageCrumb, garageTitle, garageLevelSub;
         bool garageBuilt;
         OuNav.Place garageDialogReturn;
@@ -101,12 +114,12 @@ namespace Reflex.Port.OpenFrontEnd
             {
                 switch (GTop?.kind)
                 {
-                    case GKind.Rider: case GKind.Identity: return GarageRider;
+                    case GKind.Rider: case GKind.Identity: case GKind.Nation: case GKind.PlateColor: return GarageRider;
                     case GKind.GearSection: case GKind.GearLine: return GarageGear;
                     case GKind.ProRiders: return GarageProRiders;
                     case GKind.Classes: case GKind.Models: return GarageVehicle;
-                    case GKind.Vehicle: case GKind.PartSection: case GKind.PartLine: return GarageParts;
-                    case GKind.Tuning: return GarageTuning;
+                    case GKind.Vehicle: case GKind.PartSection: case GKind.PartLine: case GKind.RimPicker: return GarageParts;
+                    case GKind.Tuning: case GKind.BikeTable: return GarageTuning;
                     case GKind.RiderPresets: return GarageRiderPresets;
                     case GKind.BikePresets: return GarageBikePresets;
                     case GKind.Preset: return GTop.a == 1 ? GarageBikePresets : GarageRiderPresets;
@@ -142,6 +155,7 @@ namespace Reflex.Port.OpenFrontEnd
                 case GarageRider: Push(GKind.Rider, "garage-h-rider", focus: garageBranchFocus.TryGetValue(GKind.Rider, out var rf) ? rf : null); break;
                 case GarageGear: Push(GKind.Rider, "garage-h-rider", focus: FirstGearSectionName()); break;
                 case GarageIdentity: Push(GKind.Rider, "garage-h-rider", focus: "garage-identity"); Push(GKind.Identity, null); break;
+                case GarageNation: Push(GKind.Rider, "garage-h-rider", focus: "garage-identity"); Push(GKind.Identity, null, focus: "garage-nation"); Push(GKind.Nation, null); break;
                 case GarageProRiders: Push(GKind.ProRiders, "garage-h-pro"); break;
                 case GarageVehicle: Push(GKind.Vehicle, "garage-h-vehicle", focus: "garage-my-rides"); Push(GKind.Classes, null, focus: "garage-class-all"); Push(GKind.Models, null, -1); break;
                 case GarageParts: Push(GKind.Vehicle, "garage-h-vehicle", focus: FirstPartSectionName()); break;
@@ -169,7 +183,12 @@ namespace Reflex.Port.OpenFrontEnd
         }
 
         string FirstGearSectionName() { var t = OpenGarageData.P != null ? OpenGarageData.GearTypes() : null; return t != null && t.Count > 0 ? "garage-gear-" + t[0].id : null; }
-        string FirstPartSectionName() { var t = OpenGarageData.P != null && !OpenGarageData.Pro ? OpenGarageData.PartTypes(OpenGarageData.Equipped) : null; return t != null && t.Count > 0 ? "garage-part-" + t[0].id : null; }
+        string FirstPartSectionName()
+        {
+            if (OpenGarageData.P == null || OpenGarageData.Pro) return null;
+            if (GarageRxBike(OpenGarageData.EquippedModel) is RxModBike rx && rx.slots.Count > 0) return "garage-rxslot-0";   // (a .rxmod bike: its own parts first)
+            var t = GarageListedPartTypes(OpenGarageData.Equipped, OpenGarageData.EquippedModel); return t.Count > 0 ? "garage-part-" + t[0].id : null;
+        }
 
         void OpenGarage()
         {
@@ -180,8 +199,9 @@ namespace Reflex.Port.OpenFrontEnd
             SetBackground(null);
             var uss = Resources.Load<StyleSheet>(OuUi.ResourceRoot + "OuGarage");
             if (uss && !Root.styleSheets.Contains(uss)) Root.styleSheets.Add(uss);
-            OuTheme.Header(_layer, OpenContent.Str("STR_GARAGE", "GARAGE"), "YOUR RIDER · YOUR RIDE");
-            if (!open.IsCompletedSuccessfully || !open.Result || OpenGarageData.P == null)
+            bool opened = open.IsCompletedSuccessfully && open.Result && OpenGarageData.P != null;
+            if (!opened || !GarageStudioWanted) OuTheme.Header(_layer, OpenContent.Str("STR_GARAGE", "GARAGE"), "YOUR RIDER · YOUR RIDE");   // (the RIDER / VEHICLE full-screen page has its own title bar: OpenShell.RiderStudio.cs)
+            if (!opened)
             {
                 OuUi.Text(ReflexProfile.Error ?? "Your garage could not be opened.", "mxa-note", _layer);
                 var back = OuUi.Button("BACK", "mxa-main-button", ShowMain, _layer);
@@ -196,6 +216,8 @@ namespace Reflex.Port.OpenFrontEnd
             ScreenUpdate = GarageUpdate;
             _nav.OnCancel = GarageBack;
             _nav.OnTab = GarageSwitchBranch;
+            _nav.OnAlt = GarageFilterJump;   // (Y / F on the vehicle list: its filters)
+            _nav.OnFind = GarageSearchFocus;  // (the find key: a list's search bar)
             _nav.OnPage = _ => { };          // the triggers zoom the stage here, they do not page the list
             _nav.DefaultItem = GarageDefaultItem;
             RebuildGarageLevel(GTop.focus, true);
@@ -203,6 +225,8 @@ namespace Reflex.Port.OpenFrontEnd
 
         void BuildGarageFrame()
         {
+            garageStudio = GarageStudioWanted;
+            if (garageStudio) { BuildRiderStudioFrame(); return; }   // (the RIDER / VEHICLE branch: the whole screen, the rider / vehicle alone; OpenShell.RiderStudio.cs)
             var garage = OuTheme.Clone("Garage", _layer) ?? OuUi.Div("ou-garage", _layer);
             var panel = OuTheme.Part(garage, "garage-panel", "ou-panel ou-garage-panel");
 
@@ -225,7 +249,7 @@ namespace Reflex.Port.OpenFrontEnd
             up.pickingMode = PickingMode.Position;
             up.RegisterCallback<ClickEvent>(e => { if (e.button != 0) return; OuSound.Play("Back"); GarageBack(); });
             garageCrumb = OuUi.Text("", "ou-gcrumb", crumbRow); garageCrumb.name = "garage-crumb"; garageCrumb.enableRichText = false;
-            var bar = OuUi.Div("ou-glevel-bar", garageHead);
+            var bar = garageTitleBar = OuUi.Div("ou-glevel-bar", garageHead);
             garageTitle = OuUi.Text("", "ou-glevel-title", bar); garageTitle.name = "garage-title"; garageTitle.enableRichText = false;
             garageLevelSub = OuUi.Text("", "ou-glevel-sub", garageHead); garageLevelSub.name = "garage-level-sub"; garageLevelSub.enableRichText = false;
 
@@ -286,6 +310,10 @@ namespace Reflex.Port.OpenFrontEnd
             garageHint = OuUi.Text("", "ou-stage-hint2", stage);
 
             var bottom = OuTheme.Part(stage, "stage-bottom", "ou-stage-bottom");
+            // VEHICLE TUNING's description of the row in hand: on the stage, above the model card (GarageStageText)
+            garageStageNote = new Label { name = "garage-stage-note", enableRichText = false, pickingMode = PickingMode.Ignore };
+            garageStageNote.AddToClassList("ou-gstage-note"); garageStageNote.style.display = DisplayStyle.None;
+            var noteHost = bottom.parent ?? stage; noteHost.Insert(Math.Max(0, noteHost.IndexOf(bottom)), garageStageNote);
             var model = OuUi.Div("ou-stage-model", bottom);
             var copy = OuUi.Div("ou-stage-model-copy", model);
             garageMake = OuUi.Text("", "ou-stage-make", copy);
@@ -314,9 +342,10 @@ namespace Reflex.Port.OpenFrontEnd
             }
             float w = garageView.resolvedStyle.width, h = garageView.resolvedStyle.height;
             if (float.IsNaN(w) || float.IsNaN(h) || w < 32 || h < 32) return;
-            float ratio = UnityEngine.Screen.height / OuLayout.LayoutHeight;
+            // (the rider's full-screen page: the panel's own scale, and more texture than screen so the picture's edges are smooth)
+            float ratio = garageStudio ? Mathf.Max(0.25f, garageView.scaledPixelsPerPoint) * StudioSharp : UnityEngine.Screen.height / OuLayout.LayoutHeight;
             int pw = Mathf.RoundToInt(w * ratio), ph = Mathf.RoundToInt(h * ratio);
-            float cap = 1600f / Mathf.Max(pw, ph); if (cap < 1f) { pw = Mathf.RoundToInt(pw * cap); ph = Mathf.RoundToInt(ph * cap); }
+            float cap = (garageStudio ? 2400f : 1600f) / Mathf.Max(pw, ph); if (cap < 1f) { pw = Mathf.RoundToInt(pw * cap); ph = Mathf.RoundToInt(ph * cap); }
             pw = Mathf.Max(256, pw & ~1); ph = Mathf.Max(256, ph & ~1);
             garagePreview.Resize(pw, ph);
             garageStage?.SetAspect(w / h);
@@ -341,12 +370,12 @@ namespace Reflex.Port.OpenFrontEnd
         /// Every frame: the camera, the right stick and the triggers, and the model that is due.
         void GarageUpdate()
         {
-            if (GarageTestRideKey()) return;   // T / X: the test ride (OpenShell.TestRide.cs)
+            if (garageBikeTable == null && GarageTestRideKey()) return;   // T / X: the test ride (OpenShell.TestRide.cs)
             if (garagePreview == null || garageStage == null) return;
             float dt = MenuTime.Delta;
             var focused = _layer.focusController?.focusedElement;
             bool typing = focused is TextElement || focused is TextField;
-            if (!typing && garageDialog == null && osk == null)
+            if (!typing && garageDialog == null && garageBikeTable == null && osk == null)
             {
                 var look = _input.Look;
                 if (look.sqrMagnitude > 0.04f) garageStage.Orbit(look.x * 120f * dt, look.y * 50f * dt);
@@ -363,8 +392,10 @@ namespace Reflex.Port.OpenFrontEnd
                 if (shown != garagePadShown && !world.Walking) { garagePadShown = shown; garageStage.Refit(); }
             }
             garageStage.autoTurn = !OuMotion.Reduced;
+            GarageStudioTick(typing);   // (the rider's page: AUTO TURN, and the back view's held turn)
             garageStage.Tick(dt);
             if (!OuMotion.Reduced && !garagePreview.world) garagePreview.Animate(dt);   // the rider's idle (the game's garage clip) holds its first pose with REDUCE MOTION (the menu world plays its own)
+            GarageStudioDraw();   // (the rider's full-screen page draws its picture by hand: OpenShell.RiderStudio.cs)
         }
 
         /// The branch the current level is on (the VEHICLE or RIDER level at its head, else the home / PRO RIDERS).
@@ -376,7 +407,8 @@ namespace Reflex.Port.OpenFrontEnd
         void GarageShow(string key, Func<(BikeSpec bike, RiderSpec rider, bool beside)> make, OpenGarageStage.Shot shot, bool resetAngles)
         {
             if (garageStage == null) return;
-            if (garagePreview != null && garagePreview.world)
+            if (garageStudio) GarageStudioSubject(ref make, ref shot);   // (the full-screen page: the rider / the vehicle alone)
+            else if (garagePreview != null && garagePreview.world)
             {   // the menu world: the rider and his vehicle stay together (a gear preview keeps the vehicle, a part preview the rider); the RIDER
                 // levels frame the rider, the VEHICLE levels the vehicle
                 MenuWorld?.EndPreview();
@@ -390,7 +422,7 @@ namespace Reflex.Port.OpenFrontEnd
                 if (shot == OpenGarageStage.Shot.Overview && GarageOnRider) shot = OpenGarageStage.Shot.Rider;
                 else if (shot == OpenGarageStage.Shot.Overview && GarageOnVehicle) shot = OpenGarageStage.Shot.Vehicle;
             }
-            key += "|m" + BikeMods.Version;   // (a bike model choice changed: the same bike is built again)
+            key += "|m" + BikeMods.Version + "|r" + RimColors.Version;   // (a bike model choice or a custom rim colour changed: the same bike is built again)
             if (key == garageShownKey && garagePendingMake == null)
             {
                 if (shot != garageStage.Current || resetAngles) garageStage.Frame(shot, resetAngles);
@@ -430,10 +462,11 @@ namespace Reflex.Port.OpenFrontEnd
             else garagePreview?.Destroy();
             if (garageStack.Count > 0 && garageStack[0].kind == GKind.Home && garageBuilt) garageHomeFocus = garageStack[0].focus;
             garagePreview = null; garageStage = null; garagePadShown = null;
-            garageRows = null; garageScroll = null; garageView = null; garageDialog = null; garageHead = null;
+            garageRows = null; garageScroll = null; garageView = null; garageDialog = null; garageHead = null; garageBikeTable = null; garageBikeTableStatus = null; garageBikeTableHid.Clear(); garageStageNote = null;
             garageStatus = null; garageName = null; garageNumber = null; garageSub = null; garageMake = null; garageModelName = null; garageCredits = null; garageHint = null;
-            garageCrumb = null; garageTitle = null; garageLevelSub = null;
-            garageBadges = null; garageStats = null; garageIdBlock = null; garageTyping = null; garageTypeCancel = null;
+            garageCrumb = null; garageTitle = null; garageLevelSub = null; garageTitleBar = null;
+            GarageFiltersReset();
+            garageBadges = null; garageStats = null; garageIdBlock = null; garageTyping = null; garageTypeCancel = null; garageSearchRow = null; garageSearchField = null; garageStudioCard = null; garageStudioImage = null; garageStudioSpin = null;
             garagePendingMake = null; garageShownKey = null; garagePendingKey = null; garageBuilt = false;
             garageSoundSlot = null; garageSoundModel = -1;
             if (_nav != null) _nav.Modal = null;
@@ -446,7 +479,7 @@ namespace Reflex.Port.OpenFrontEnd
             if (garageTyping != null && _nav.IsOn(garageTyping)) return garageTyping;   // (a typed box was left by the pad: the focus goes back to its row)
             if (garageRows != null)
             {
-                var first = OuUi.FirstItem(garageRows);
+                var first = GarageFirstListItem() ?? OuUi.FirstItem(garageRows);   // (the vehicle list: its first card, not a filter chip)
                 if (first != null) return first;
             }
             return _layer.Q<VisualElement>("garage-back");
@@ -469,6 +502,8 @@ namespace Reflex.Port.OpenFrontEnd
             if (garageStack.Count <= 1) { ShowMain(); return; }
             var left = GTop;
             garageStack.RemoveAt(garageStack.Count - 1);
+            if (left.kind == GKind.RimPicker) RimColors.Flush();   // (the custom rim colour to the save file now)
+            if (left.kind == GKind.PlateColor) Reflex.Port.Options.ReflexSave.Save();   // (the NAME / NUMBER COLOR to the save file now)
             if (garageStack.Count == 2) garageBranchFocus[GarageBranch] = GTop.focus;
             // the level left was browsed without confirming: the stage shows the equipped setup again (the level's own focus shows it)
             if (left.kind == GKind.Models && garagePreview != null && garagePreview.world && MenuWorld is OpenMenuWorld world && !world.PickPending) world.EndPreview();
@@ -479,6 +514,7 @@ namespace Reflex.Port.OpenFrontEnd
         void GarageSwitchBranch(int d)
         {
             if (!garageBuilt || garageDialog != null || osk != null) return;
+            if (GTop?.kind == GKind.BikeTable) { GarageBikeTableStep(d); return; }   // (on the table the shoulders change its class)
             var branch = GarageBranch;
             GKind to = branch == GKind.Vehicle ? GKind.Rider : branch == GKind.Rider ? GKind.Vehicle : d < 0 ? GKind.Vehicle : GKind.Rider;
             GarageGoBranch(to);
@@ -503,10 +539,15 @@ namespace Reflex.Port.OpenFrontEnd
         void RebuildGarageLevel(string focusName, bool entered = false)
         {
             if (garageRows == null || GTop == null) return;
+            if (garageBuilt && GarageStudioWantedBranch != (garageStudio ? garageStudioBranch : GKind.Home)) { GarageReframe(); return; }   // (into or out of the RIDER / VEHICLE branch: another frame, OpenShell.RiderStudio.cs)
             using var perf = Platform.ReflexMenuPerf.Measure("garage page built");
             var place = _nav.Remember();
             garageRows.Clear();
-            garageTyping = null; garageTypeCancel = null; garageSoundSlot = null; garageSoundModel = -1;
+            garageTitleBar?.Q("garage-bike-table")?.RemoveFromHierarchy();   // (VEHICLE TUNING's button on the title bar: only that level puts it back)
+            GarageBikeTableClose();   // (the BIKE TABLE's own screen: OpenShell.BikeTable.cs)
+            if (garageStageNote != null) { garageStageNote.text = ""; garageStageNote.style.display = DisplayStyle.None; }
+            GarageFiltersReset();   // (the vehicle list's filter bar went with the rows: OpenShell.GarageFilters.cs)
+            garageTyping = null; garageTypeCancel = null; garageSearchRow = null; garageSearchField = null; garageSoundSlot = null; garageSoundModel = -1; garageTuneSlots = null;
             if (entered) garageScroll.scrollOffset = Vector2.zero;
             var top = GTop;
             bool built;
@@ -518,16 +559,26 @@ namespace Reflex.Port.OpenFrontEnd
                 RebuildGarageLevel(GTop.focus, true);
                 return;
             }
+            GarageStudioLayout();
             GarageHeadText();
             GarageStageHeader();
             string remembered = focusName ?? top.focus;
-            VisualElement target = remembered != null ? garageRows.Q<VisualElement>(remembered) : null;
-            if (target != null && !_nav.IsOn(target)) target = null;
+            if (garageBikeTable != null)
+            {   // the table is a screen of its own: the focus stays on it
+                _nav.Focus((remembered != null ? garageBikeTable.Q<VisualElement>(remembered) : null) ?? OuUi.FirstItem(garageBikeTable));
+                GarageHints();
+                return;
+            }
+            VisualElement target = remembered != null ? garageRows.Q<VisualElement>(remembered) ?? garageTitleBar?.Q<VisualElement>(remembered) : null;
+            // (the title bar's button counts as on: back from the COMPARISON TABLE screen, which hid the whole layer, the bar's resolved style still
+            // says hidden until the next layout; the rows' items have the same, but the default item finds them)
+            if (target != null && !_nav.IsOn(target) && !(garageTitleBar?.Contains(target) ?? false)) target = null;
             if (target != null) _nav.Focus(target);
             else if (!entered && place.valid && _nav.Focused != null && !garageRows.Contains(_nav.Focused)) { /* the focus is on TEST RIDE or DONE: it stays */ }
             else if (!entered && place.valid) _nav.Restore(place, null);
             else _nav.Focus(GarageDefaultItem());
-            if (_nav.Focused == null || !garageRows.Contains(_nav.Focused)) GarageLevelIdle();   // (nothing on the level took the focus: its own stage)
+            if (_nav.Focused == null || !garageRows.Contains(_nav.Focused) && !(garageTitleBar?.Contains(_nav.Focused) ?? false)) GarageLevelIdle();   // (nothing on the level took the focus: its own stage)
+            else if (garageStudio && garageShownKey == null && garagePendingMake == null) GarageLevelIdle();   // (the rider's page was just made and the focused entry shows nothing of its own: the rider as he is)
             GarageHints();
         }
 
@@ -542,6 +593,7 @@ namespace Reflex.Port.OpenFrontEnd
             if (garageDialog != null) { GarageCloseDialog(); return true; }
             if (garageTypeCancel != null) { garageTypeCancel(); return true; }
             if (Time.frameCount - garageTypeEnded <= 1) return true;   // B while typing a number: the typing is dropped, the row stays
+            if (garageTuneSlots != null && Time.frameCount - garageTuneSlots.EndedFrame <= 1) return true;   // (the same for a tune's name)
             GarageUp();
             return true;
         }
@@ -552,8 +604,16 @@ namespace Reflex.Port.OpenFrontEnd
             var top = GTop;
             string submit = top == null ? "SELECT" : top.kind == GKind.GearLine || top.kind == GKind.PartLine ? "EQUIP / BUY" : top.kind == GKind.Models ? "RIDE THIS / BUY" : top.kind == GKind.Tuning ? "ADJUST" : "SELECT";
             string back = garageStack.Count <= 1 ? "DONE" : "BACK";
-            Hints((OuUi.KeySubmit, submit), (OuUi.KeyCancel, back), (OuUi.KeyTabs, "VEHICLE / RIDER"), ("T", "TEST RIDE"), (OuGlyphs.Look, "TURN"), (OuGlyphs.Zoom, "ZOOM"));
+            if (top != null && top.kind == GKind.BikeTable && garageBikeTable != null)
+                Hints((OuUi.KeyTabs, "CLASS"), (OuUi.KeyAlt, "MIN / MAX"), (OuUi.KeyCancel, back));
+            else if (top != null && top.kind == GKind.GearSection && garageFilters != null)
+                Hints((OuUi.KeySubmit, submit), (OuUi.KeyCancel, back), (OuUi.KeyAlt, "GAMES"), (OuUi.KeyTabs, "VEHICLE / RIDER"), ("T", "TEST RIDE"), (OuGlyphs.Look, "TURN"));
+            else if (top != null && top.kind == GKind.Models)
+                Hints((OuUi.KeySubmit, "RIDE / BUY"), (OuUi.KeyCancel, back), (OuUi.KeyAlt, "FILTERS"), (OuUi.KeyTabs, "VEHICLE / RIDER"), ("T", "TEST RIDE"), (OuGlyphs.Look, "TURN"));   // (no ZOOM: the band holds at UI SCALE 130 %)
+            else
+                Hints((OuUi.KeySubmit, submit), (OuUi.KeyCancel, back), (OuUi.KeyTabs, "VEHICLE / RIDER"), ("T", "TEST RIDE"), (OuGlyphs.Look, "TURN"), (OuGlyphs.Zoom, "ZOOM"));
             if (garageHint != null) garageHint.text = "DRAG TO TURN  ·  WHEEL TO ZOOM";
+            GarageStudioSpinShown();   // (the rider's page: BACK VIEW there, and AUTO TURN's key for the device in use)
         }
 
         /// The head: the way down (each level's short name), the level's title and what to choose on it, the branch switch.
@@ -630,6 +690,8 @@ namespace Reflex.Port.OpenFrontEnd
         void GarageSubject(int model, int playerVehicle, string modId = null)
         {
             if (garageMake == null) return;
+            if (garageStudio && !GarageStudioVehicle) { garageSubjectModel = -1; GarageStudioCardShown(false); return; }   // (the rider's full-screen page shows no vehicle: its card is a piece of gear's)
+            GarageStudioCardShown(true);
             garageSubjectModel = model; garageSubjectVehicle = playerVehicle; garageSubjectMod = modId;
             var row = FeGarageData.Unique("VehicleModel", "VehicleModelId", model);
             garageBadges.Clear(); garageStats.Clear();
@@ -644,7 +706,7 @@ namespace Reflex.Port.OpenFrontEnd
             if (named != null && named.model.Length > 0) title = named.model;
             garageMake.text = (brand ?? OpenGarageData.TypeName(type)).ToUpperInvariant();
             garageModelName.text = title.ToUpperInvariant();
-            string ownClass = mod?.rx?.bikes.FirstOrDefault(b => b.vehicleModelId == model)?.garageClass;   // (an imported Alive 50cc / 650: its own class)
+            string ownClass = BikeMods.BikeOf(mod, model)?.garageClass;   // (an imported Alive 50cc / 650: its own class)
             OuUi.Text(ownClass ?? OpenGarageData.TypeName(type), "ou-badge", garageBadges);
             if (mod != null) OuUi.Text("MOD", "ou-badge", garageBadges);
             if (playerVehicle >= 0 && playerVehicle == (OpenGarageData.Pro ? -1 : OpenGarageData.Equipped) && (mod?.id ?? "") == BikeMods.ChoiceFor(model)) OuUi.Text("EQUIPPED", "ou-badge ou-badge-dark", garageBadges);
@@ -671,15 +733,21 @@ namespace Reflex.Port.OpenFrontEnd
             garageMake.text = (!string.IsNullOrEmpty(item.line) ? item.line : OpenGarageData.BrandName(item.product) ?? section).ToUpperInvariant();
             garageModelName.text = item.title.ToUpperInvariant();
             OuUi.Text(section, "ou-badge", garageBadges);
+            // an original performance part on a .rxmod bike (an imported MX vs ATV Alive bike, a bike mod) brings its tuning points and changes
+            // nothing drawn: no PREVIEW there, the tag says what it does (tyres / wheels on a bike that has none of its own are drawn: a preview)
+            bool performanceOnly = part && GarageRxBike(OpenGarageData.EquippedModel) is RxModBike rxOn
+                && (RxParts.HasOwnWheels(rxOn) || !new[] { "tires", "wheels", "tire", "wheel" }.Contains((OpenGarageData.PartTypes(OpenGarageData.Equipped).FirstOrDefault(t => t.id == item.type).factory ?? "").ToLowerInvariant()));
+            if (performanceOnly) { var perf = OuUi.Text("PERFORMANCE ONLY  ·  NOT DRAWN ON THIS BIKE", "ou-badge", garageBadges); perf.name = "garage-performance-tag"; }
             if (item.equipped) OuUi.Text("EQUIPPED", "ou-badge ou-badge-dark", garageBadges);
             else
             {
-                var tag = OuUi.Text("PREVIEW", "ou-badge ou-badge-preview", garageBadges); tag.name = "garage-preview-tag";
+                if (!performanceOnly) { var tag = OuUi.Text("PREVIEW", "ou-badge ou-badge-preview", garageBadges); tag.name = "garage-preview-tag"; }
                 OuUi.Text(item.Available ? "OWNED" : item.locked ? "LOCKED" : item.price.ToString("N0") + " CREDITS", "ou-badge", garageBadges);
             }
             int icon = item.brandIcon >= 0 ? item.brandIcon : item.parent >= 0 ? OpenGarageData.BrandIcon(item.parent) : -1;
             var logoTex = icon >= 0 ? OpenContent.Icon(icon) : null;
             if (logoTex) { var logo = OuUi.Div("ou-stage-brand", garageBadges); logo.style.backgroundImage = logoTex; }
+            GarageStudioCardShown(true);
         }
 
         /// The performance bars of an attribute: the model's base (white) and the tuning's bonus (red) on each of its two bars.
@@ -740,6 +808,16 @@ namespace Reflex.Port.OpenFrontEnd
         }
 
         void GarageStatus(string text) { if (garageStatus != null) garageStatus.text = text; }
+
+        /// VEHICLE TUNING's description of the row in hand (OuTuneRow.Description): on the stage above the model card, where it has room
+        /// ("": hidden).
+        void GarageStageText(string text)
+        {
+            if (garageStageNote == null) return;
+            garageStageNote.text = text ?? "";
+            garageStageNote.style.display = string.IsNullOrEmpty(text) ? DisplayStyle.None : DisplayStyle.Flex;
+        }
+        Label garageStageNote;
 
         /// The result of a change: the status line, the level again with the focus where it was.
         void GarageChanged(bool ok, string message, string focusName = null)

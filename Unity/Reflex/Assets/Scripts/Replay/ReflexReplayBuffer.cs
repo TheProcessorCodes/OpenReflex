@@ -93,7 +93,7 @@ namespace Reflex.Port.Replay
             long shape = Shape(FullTotal * FullFloats, NodeTotal * NodeWords, Actors);
             var oldFor = spareFor.ToArray(); var oldOther = spareOther.ToArray();
             spareFor.Clear(); spareOther.Clear(); otherShape = -1;
-            foreach (var f in ring) Keep(f, shape);
+            if (leases == 0) foreach (var f in ring) Keep(f, shape); else Array.Clear(ring, 0, ring.Length);   // (a save still reads the ring's frames: they are let go, not used again)
             foreach (var f in oldFor) Keep(f, shape);
             foreach (var f in oldOther) Keep(f, shape);
             if (ring.Length != cap) ring = new ReplayFrame[cap]; else Array.Clear(ring, 0, ring.Length);   // the frames themselves come as the ring fills
@@ -111,7 +111,35 @@ namespace Reflex.Port.Replay
             else if (otherShape == -1 || fs == otherShape) { otherShape = fs; spareOther.Push(f); }
         }
 
-        public void Clear() { start = count = 0; }
+        public void Clear() { if (leases > 0) Array.Clear(ring, 0, ring.Length); start = count = 0; }
+
+        // (issue #52) A replay being saved reads the frames on a worker thread (ReflexReplay.Save.cs): Lease hands it the frames in order
+        // without copying them, and until Release the ring never writes into one of them again: a Clear / Reset lets the ring's frames go
+        // (new ones are made as it fills again), and a frame the full ring would write over is replaced. So a restart or the next race
+        // right after the results cannot change the recording under the save, and nothing is copied on the main thread.
+        int leases;
+        /// The frames now, oldest first, for a reader on another thread (Release when it is done).
+        public ReplayFrame[] Lease()
+        {
+            var frames = new ReplayFrame[count];
+            for (int i = 0; i < count; i++) frames[i] = this[i];
+            System.Threading.Interlocked.Increment(ref leases);
+            return frames;
+        }
+        public void Release() => System.Threading.Interlocked.Decrement(ref leases);
+
+        /// Starts over with this layout for exactly `frames` frames at `interval` (a saved replay loaded: ReflexReplay.File.cs; Next fills it).
+        public void ResetExact(ReplayActorLayout[] layout, float interval, int frames)
+        {
+            Layout = layout; Actors = layout.Length;
+            FullTotal = 0; NodeTotal = 0;
+            foreach (var a in layout) { FullTotal += a.fullCount; NodeTotal += a.nodeCount; }
+            FrameBytes = 200 + FullTotal * FullFloats * 4L + NodeTotal * NodeWords * 2L + Actors * (8L + 2L) + 4 * 32;
+            Interval = interval > 1e-4f ? interval : 1f / 60f;
+            spareFor.Clear(); spareOther.Clear(); otherShape = -1;
+            ring = new ReplayFrame[Math.Max(2, frames)];
+            start = count = 0;
+        }
 
         /// Seconds of history this layout keeps when full.
         public float Seconds => Math.Max(0, ring.Length - 1) * Interval;
@@ -126,7 +154,7 @@ namespace Reflex.Port.Replay
         {
             int slot;
             if (count < ring.Length) slot = (start + count++) % ring.Length;
-            else { slot = start; start = (start + 1) % ring.Length; }
+            else { slot = start; start = (start + 1) % ring.Length; if (leases > 0) ring[slot] = null; }   // (the oldest frame, written over: a save may still read it)
             var f = ring[slot];
             if ((f == null || !Fits(f)) && spareFor.Count > 0) { f = ring[slot] = spareFor.Pop(); f.packCount = 0; }
             if (f == null || !Fits(f))
@@ -139,6 +167,54 @@ namespace Reflex.Port.Replay
             }
             f.particleStart = -1; f.particleCount = 0;
             return f;
+        }
+
+        /// (issue #52) An actor joins the recording without the recording starting over (an online rider's models built late, mid-race:
+        /// ReflexReplay.AdoptDrawn): `layout` is the new layout, the new actor at index k in it. Every recorded frame is made again with
+        /// room for it (new frame objects: a save may still read the old ones), the actor's transforms in the frames so far filled with
+        /// fullNow / nodesNow (where it stands now) and its flags 0 (not shown). Once per such rider: a pass over the whole ring.
+        public void InsertActor(ReplayActorLayout[] layout, int k, float[] fullNow, ushort[] nodesNow, int mudWords)
+        {
+            var a = layout[k];
+            int oldFull = FullTotal * FullFloats, oldNodes = NodeTotal * NodeWords, oldActors = Actors;
+            int fullAt = a.fullStart * FullFloats, fullAdd = a.fullCount * FullFloats, nodeAt = a.nodeStart * NodeWords, nodeAdd = a.nodeCount * NodeWords;
+            Layout = layout; Actors = layout.Length;
+            FullTotal += a.fullCount; NodeTotal += a.nodeCount;
+            FrameBytes = 200 + FullTotal * FullFloats * 4L + NodeTotal * NodeWords * 2L + Actors * (8L + 2L) + 4 * 32;
+            spareFor.Clear(); spareOther.Clear(); otherShape = -1;
+            for (int i = 0; i < ring.Length; i++)
+            {
+                var f = ring[i];
+                if (f == null) continue;
+                bool live = (i - start + ring.Length) % ring.Length < count;
+                if (!live || f.full.Length != oldFull || f.nodes.Length != oldNodes || f.flags.Length != oldActors) { ring[i] = null; continue; }   // (an old frame beyond the recording: made again when its turn comes)
+                var n = new ReplayFrame
+                {
+                    time = f.time, camPos = f.camPos, camRot = f.camRot, camFov = f.camFov, camNear = f.camNear, speedMph = f.speedMph, raceTime = f.raceTime, racers = f.racers, lapsTotal = f.lapsTotal,
+                    particleStart = f.particleStart, particleCount = f.particleCount, particleOrigin = f.particleOrigin, particleStep = f.particleStep, particleInfo = f.particleInfo,
+                    terrainStart = f.terrainStart, terrainCount = f.terrainCount, soundStart = f.soundStart, soundCount = f.soundCount, packs = f.packs, packCount = f.packCount,
+                    full = new float[oldFull + fullAdd], nodes = new ushort[oldNodes + nodeAdd], flags = new ulong[Actors], place = new byte[Actors], lap = new byte[Actors],
+                };
+                Array.Copy(f.full, 0, n.full, 0, fullAt); Array.Copy(fullNow, 0, n.full, fullAt, fullAdd); Array.Copy(f.full, fullAt, n.full, fullAt + fullAdd, oldFull - fullAt);
+                Array.Copy(f.nodes, 0, n.nodes, 0, nodeAt); Array.Copy(nodesNow, 0, n.nodes, nodeAt, nodeAdd); Array.Copy(f.nodes, nodeAt, n.nodes, nodeAt + nodeAdd, oldNodes - nodeAt);
+                Array.Copy(f.flags, 0, n.flags, 0, k); Array.Copy(f.flags, k, n.flags, k + 1, oldActors - k);
+                Array.Copy(f.place, 0, n.place, 0, k); Array.Copy(f.place, k, n.place, k + 1, oldActors - k);
+                Array.Copy(f.lap, 0, n.lap, 0, k); Array.Copy(f.lap, k, n.lap, k + 1, oldActors - k);
+                if (f.mud.Length == oldActors * mudWords)
+                {
+                    n.mud = new ushort[Actors * mudWords];
+                    Array.Copy(f.mud, 0, n.mud, 0, k * mudWords); Array.Copy(f.mud, k * mudWords, n.mud, (k + 1) * mudWords, (oldActors - k) * mudWords);
+                }
+                ring[i] = n;
+            }
+        }
+
+        /// A frame made elsewhere as the newest (a saved replay's, after ResetExact: ReflexReplay.File.cs). false: the ring is full.
+        public bool Append(ReplayFrame f)
+        {
+            if (count >= ring.Length || f == null || !Fits(f)) return false;
+            ring[(start + count++) % ring.Length] = f;
+            return true;
         }
 
         /// The frames around t: a + (b - a) * w (a == b at the ends).
@@ -224,6 +300,7 @@ namespace Reflex.Port.Replay
         ushort[] data = Array.Empty<ushort>();
         int capacity;
         long written;   // particles written since the last Clear (absolute index of the next one)
+        public long Written => written;
 
         public int Capacity => capacity;
         public long Bytes => data.Length * 2L;

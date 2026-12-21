@@ -85,6 +85,9 @@ namespace Reflex.Port.Hud
         public bool timed, timedExpired, timedFlag; public float timedSeconds, timedLeft; public int timedExtra, timedToGo;
         /// The championship stage this session races ("MOTO 1"), null outside a weekend.
         public string champStage;
+        /// The weekend's PRACTICE (RxChampWeekend.PracticeInSession): the board lists best laps (no race places), the clock's end is the flag
+        /// for everyone (FINAL LAP: each rider finishes the lap it is on).
+        public bool champPractice;
         /// A timed stage's lap counter: "4:59" while the clock runs, then "+1 LAP" / "+2 LAPS" (the laps after the one being ridden), then
         /// "FINAL LAP" (the white flag: the leader's last lap, or the flag is out). compact: the classic HUD's narrow counter ("+1", "FINAL").
         public string TimedText(bool compact)
@@ -117,11 +120,15 @@ namespace Reflex.Port.Hud
         int timedFormatMin = -1, timedFormatExtra = -1; string timedFormat;
         // the HUD export
         public bool waypoint, hasWaypoint, waypointDistanceValid;
+        /// The world is a PRACTICE session (a waypoint race's gates and distance then sit in the left column: the ghost bar takes the top centre).
+        public bool practice;
         public int gatesPassed, gateCount; public float routeDistance;
         /// The Waypoint race's compass gates (the original's MXUICompassComponent, UI kind 6, 005ff150): the next gate (the slot after the local
         /// driver's last gate) and the one after it (drawn at 0.35), each as its world bearing from the bike (degrees, 0 = +Z, clockwise) and its
         /// XZ distance (feet); hidden once the local driver finished ("Player Wins", 00602ac0).
         public bool nextGateShown, afterGateShown; public float nextGateAngle, afterGateAngle, nextGateDistance;
+        /// The next gate's place over the ground (world x, z; while nextGateShown), for the MINIMAP's next-gate mark.
+        public float nextGateX, nextGateZ;
         public bool haveHud, onTrack = true, wrongWay, penaltyShown;
         public float speedMph, timeBehind, timeAhead, penalty;
         public int activityState;
@@ -151,6 +158,16 @@ namespace Reflex.Port.Hud
         }
         /// The bike's heading in degrees (0 = the world's +Z, clockwise), for the compass.
         public float heading;
+        /// The MINIMAP: the lap's centre line (set by the HUD driver, null until the core gave it), the bike's place over the ground (world x, z)
+        /// and the way it points (degrees as heading, but from the bike's side axis: a backflip or a wheelie past upright does not turn the map round).
+        public HudCourse course; public float mapX, mapZ, mapHeading; public bool mapKnown;
+        /// The MINIMAP's other riders (IReflexHudSource.OtherRiders): othersCount places (world x, z each) and each one's key.
+        public readonly float[] othersXz = new float[(Reflex.Port.RxCore.RxRiderCap.Max + 8) * 2];
+        public readonly int[] othersIds = new int[Reflex.Port.RxCore.RxRiderCap.Max + 8];
+        public int othersCount;
+        /// The race leader's key among them (its standings slot, as othersIds), NoLeader while the leader is this rider or there is none
+        /// (not racing, PRACTICE, the weekend's timed practice).
+        public int leaderId = NoLeader; public const int NoLeader = int.MinValue;
 
         // banners and toasts (real-time deadlines, Time.unscaledTime): GO! after the gate drops, the white flag, the camera's name
         public float goUntil = -1f, finalLapUntil = -1f, cameraUntil = -1f; public string cameraToast;
@@ -200,12 +217,12 @@ namespace Reflex.Port.Hud
         string profileName; bool profileRead;
 
         /// From the runtime's last completed frame (dt: real time since the last fill, for the penalty's 3 s).
-        public void Fill(OriginalWorldRuntime rt, float dt)
+        public void Fill(IReflexHudSource rt, float dt)
         {
             Version++;
-            if (!rt) { valid = inRace = false; mode = HudMode.None; return; }
+            if (rt == null || !rt.Alive) { valid = inRace = false; mode = HudMode.None; return; }
             var race = rt.Race; var hud = rt.HudState; haveHud = rt.HasHud;
-            waypoint = rt.IsWaypoint; hasWaypoint = rt.HasWaypoint;
+            waypoint = rt.IsWaypoint; hasWaypoint = rt.HasWaypoint; practice = rt.IsPractice;
             var wp = rt.Waypoint;
             gateCount = wp.gate_count; gatesPassed = Mathf.Clamp(wp.gate_index + 1, 0, Mathf.Max(0, gateCount));
             waypointDistanceValid = hasWaypoint && wp.distance_valid != 0;
@@ -222,13 +239,13 @@ namespace Reflex.Port.Hud
             riders = Mathf.Max(1, race.riders);
             lap = Mathf.Clamp(lapsCompleted + 1, 1, Mathf.Max(1, laps));
             endless = laps >= 0x61;
-            if (endless) lap = Mathf.Max(lap, Reflex.Port.Practice.RxPractice.LapNumber);
+            if (endless && rt.LocalSlot == -1) lap = Mathf.Max(lap, Reflex.Port.Practice.RxPractice.LapNumber);   // (PRACTICE's lap log is player 1's: never for SPLIT SCREEN's player 2)
             lapTime = race.lap_time; lastLap = race.last_lap; bestLap = race.best_lap; raceTime = race.race_time;
             startTimer = race.start_timer; resetTimer = race.reset_timer; countdownStep = race.countdown_step;
             hasBest = bestLap > 0 && bestLap < 3.0e38f;
             holdingLastLap = !waypoint && haveHud && hud.hold_clock <= hud.hold_until && lastLap > 0;
             shownLapTime = holdingLastLap ? lastLap : lapTime;
-            finalLap = racing && laps > 0 && lapsCompleted == laps - 1;
+            finalLap = racing && !waypoint && laps > 0 && lapsCompleted == laps - 1;   // (a waypoint race is one run: no FINAL LAP at its start)
             FillTimed(rt);
             gear = rt.Bike.gear;
             hasRpm = rt.TryGetEngine(out rpm, out idleRpm, out maxRpm);
@@ -258,16 +275,17 @@ namespace Reflex.Port.Hud
         // RESTORED CONTENT (championship weekend TIMED RACES): the clock from the core (rx_session_champ_clock, read on the worker after each
         // frame: the activity's own InProgress clock, the expiry and the flag), else the stage's length against the local race time. The lap total
         // is the placeholder while the clock runs (RxChampWeekend.LapTotalUnknown): no widget may show it.
-        void FillTimed(OriginalWorldRuntime rt)
+        void FillTimed(IReflexHudSource rt)
         {
             champStage = Reflex.Port.RxCore.RxChampWeekend.StageInSession ? StageLabelOf(Reflex.Port.RxCore.RxChampWeekend.SessionStage) : null;
+            champPractice = champStage != null && Reflex.Port.RxCore.RxChampWeekend.PracticeInSession;
             timed = inRace && (Reflex.Port.RxCore.RxChampWeekend.TimedStageInSession(out timedSeconds, out timedExtra) || Reflex.Port.RxCore.RxChampWeekend.LapTotalUnknown(laps));
             timedFlag = false; timedToGo = 0;
             if (!timed) { timedExpired = false; timedLeft = 0f; return; }
             if (Reflex.Port.RxCore.RxChampWeekend.SessionClock(out var c))
             {
                 timedSeconds = c.seconds; timedExtra = c.extra_laps;
-                timedExpired = c.expired != 0 && !Reflex.Port.RxCore.RxChampWeekend.LapTotalUnknown(laps);
+                timedExpired = c.expired != 0 && (champPractice || !Reflex.Port.RxCore.RxChampWeekend.LapTotalUnknown(laps));   // (PRACTICE: the total stays unknown)
                 timedFlag = c.flag != 0;
                 timedLeft = Mathf.Max(0f, c.seconds - c.elapsed);
             }
@@ -279,19 +297,20 @@ namespace Reflex.Port.Hud
             if (!timedExpired) { finalLap = false; return; }
             // the laps to go: the local rider's own count, but never more than the leader's (a lapped rider is flagged at its crossing after his)
             int leader = lapsCompleted;
+            int own = rt.LocalSlot;   // (SPLIT SCREEN: the second rider is its slot's row; -1 the row the core flags local)
             for (int i = 0; i < rt.DriverCount && i < rt.Drivers.Length; i++)
             {
                 leader = Mathf.Max(leader, rt.Drivers[i].laps_completed);
-                if (rt.Drivers[i].local != 0 && rt.Drivers[i].finished != 0) finished = true;   // (flagged with fewer laps than the total)
+                if ((own != -1 ? rt.Drivers[i].slot == own : rt.Drivers[i].local != 0) && rt.Drivers[i].finished != 0) finished = true;   // (flagged with fewer laps than the total)
             }
             timedToGo = Mathf.Max(0, Mathf.Min(laps - lapsCompleted, laps - leader + (leader > lapsCompleted ? 1 : 0)));
             if (timedFlag && !finished) timedToGo = 1;
             finalLap = racing && !finished && timedToGo == 1;
         }
         /// Only what a timed stage's lap counter needs (the classic HUD, OriginalHud: its lap counter shows TimedText(true)).
-        public void FillTimedOnly(OriginalWorldRuntime rt)
+        public void FillTimedOnly(IReflexHudSource rt)
         {
-            if (!rt) { timed = false; return; }
+            if (rt == null || !rt.Alive) { timed = false; return; }
             var race = rt.Race;
             valid = race.valid != 0; state = race.state; laps = Mathf.Max(0, race.num_laps); inRace = valid && laps > 0; racing = valid && state == 2;
             lapsCompleted = race.laps_completed; finished = inRace && lapsCompleted >= laps; raceTime = race.race_time;
@@ -310,7 +329,7 @@ namespace Reflex.Port.Hud
         bool overtakeArmed; float overtakeClock; int lastRaceState = -1, lastCam = -1; bool lastFinal;
         // MXUIStuntFeedbackOverlay (00603130 / 006032c0): the begins of the local player's tricks (rx_session_stunt_hud) move the slots up and
         // show the newest ("<trick>", "<stunt>" or "<trick> + <stunt>", MXRaven_Stunts); 3 s after the last, or at "Restart", it hides and empties
-        void FillStunts(OriginalWorldRuntime rt, float dt)
+        void FillStunts(IReflexHudSource rt, float dt)
         {
             if (rt.HasStuntHud)
             {
@@ -367,7 +386,7 @@ namespace Reflex.Port.Hud
             bool rose = now > seen; seen = now; return rose;
         }
 
-        void FillModes(OriginalWorldRuntime rt, float dt, float now)
+        void FillModes(IReflexHudSource rt, float dt, float now)
         {
             bool haveFmt = rt.HasRaceFormat, haveRh = rt.HasRaceHud, haveCh = rt.HasChallenge;
             var fmt = haveFmt ? rt.RaceFormat : default;
@@ -483,10 +502,15 @@ namespace Reflex.Port.Hud
             {
                 var f = new Quaternion(o[0], o[1], o[2], o[3]) * Vector3.forward;
                 if (f.x * f.x + f.z * f.z > 1e-4f) { float h = Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg; heading = h < 0f ? h + 360f : h; }
+                var side = new Quaternion(o[0], o[1], o[2], o[3]) * Vector3.right;   // (the minimap: forward over the ground = the side axis turned a quarter left)
+                if (side.x * side.x + side.z * side.z > 0.04f) mapHeading = Mathf.Atan2(-side.z, side.x) * Mathf.Rad2Deg;
             }
             // the Waypoint race's gates on the compass (rx_session_compass: the gates in the compass' slots, the local driver's last gate)
             nextGateShown = afterGateShown = false;
             var bp = rt.Bike.renderPosition;
+            mapKnown = bp != null && bp.Length >= 3; if (mapKnown) { mapX = bp[0]; mapZ = bp[2]; }
+            othersCount = Reflex.Port.Options.ReflexSettings.HudMinimap ? rt.OtherRiders(othersXz, othersIds) : 0;
+            leaderId = othersCount > 0 && valid && state >= 2 && !practice && !champPractice && standings.Count > 1 && !standings[0].you ? standings[0].slot : NoLeader;
             if (waypoint && rt.HasCompass && bp != null && bp.Length >= 3)
             {
                 var cs = rt.Compass;
@@ -499,53 +523,88 @@ namespace Reflex.Port.Hud
                         int k = cs.Index(i); if (k != next && k != next + 1) continue;
                         var gp = cs.Position(i);
                         float dx = gp.x - bp[0], dz = gp.z - bp[2], a = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg; if (a < 0f) a += 360f;
-                        if (k == next) { nextGateShown = true; nextGateAngle = a; nextGateDistance = Mathf.Sqrt(dx * dx + dz * dz); }
+                        if (k == next) { nextGateShown = true; nextGateAngle = a; nextGateDistance = Mathf.Sqrt(dx * dx + dz * dz); nextGateX = gp.x; nextGateZ = gp.z; }
                         else { afterGateShown = true; afterGateAngle = a; }
                     }
                 }
             }
 
             // banners and toasts
-            if (lastStateForGo == 1 && state == 2) goUntil = now + 1.2f;
+            // (PRACTICE: the core skips the countdown and starts the gate down, so there is no GO; keyed on the countdown that really ran,
+            // so a practice-flagged session the core runs with its normal start still gets it)
+            if (state == 1 && lastStateForGo != 1) countdownSince = now;
+            if (lastStateForGo == 1 && state == 2 && !((rt.IsPractice || champPractice) && now - countdownSince < 0.5f)) goUntil = now + 1.2f;
             lastStateForGo = state;
             if (finalLap && !lastFinal) finalLapUntil = now + 2.5f;
             lastFinal = finalLap;
             // the camera's name (a custom preset's own) on every switch (ReflexCameraPresets; the CLASSIC HUD's is ReflexCameraToast)
-            int cam = Reflex.Port.Options.ReflexCameraPresets.ViewKey(rt.cameraMode);
+            int cam = rt.CameraViewKey;
             if (lastCam >= 0 && cam != lastCam)
             {
-                cameraToast = Reflex.Port.Options.ReflexCameraPresets.DisplayName(rt.cameraMode);
+                cameraToast = rt.CameraDisplayName;
                 cameraUntil = Reflex.Port.Options.ReflexSettings.CameraToast ? now + 1.8f : -1f;
             }
             lastCam = cam;
         }
-        int lastStateForGo = -1;
+        int lastStateForGo = -1; float countdownSince = -1f;
 
-        void Standings(OriginalWorldRuntime rt)
+        /// SPLIT SCREEN (w-split): the second local rider's name everywhere in the HUD.
+        public const string SecondPlayerName = "Player 2";
+
+        void Standings(IReflexHudSource rt)
         {
             standings.Clear(); youRow = -1; StandingsVersion++;
-            int n = Mathf.Min(rt.DriverCount, scratch.Length);
+            int count = Mathf.Min(rt.DriverCount, scratch.Length), n = 0;
             // the local rider's name: the garage's NAME (the profile's persona); the world's Player List names the local player "Player 1"
             // whatever the profile says
             if (!profileRead) { profileRead = true; profileName = Reflex.Port.Content.ReflexProfile.HasPersona ? Reflex.Port.Content.ReflexProfile.Persona : null; }
-            for (int i = 0; i < n; i++)
+            int own = rt.LocalSlot; string ownName = rt.LocalName;   // (SPLIT SCREEN: the second rider is its slot's row under its own name; -1 / null the first rider)
+            for (int i = 0; i < count; i++)
             {
                 var d = rt.Drivers[i];
                 ReflexRoster.Entry entry = null;
                 var roster = rt.Roster;
                 if (roster != null) for (int k = 0; k < roster.entries.Count; k++) if (roster.entries[k].slot.slot == d.slot) { entry = roster.entries[k]; break; }
-                bool you = d.local != 0;
-                scratch[i] = new HudStanding
+                bool you = own != -1 ? d.slot == own : d.local != 0;
+                // SPLIT SCREEN (w-split): the names follow the riders, not the board: player 1's row (the core's local flag: the standings are
+                // read with view player 0 for both boards) is the profile's name, player 2's is always "Player 2", on both riders' boards
+                bool first = d.local != 0, second = !first && (entry != null && entry.secondLocal || own >= 0 && d.slot == own);
+                scratch[n++] = new HudStanding
                 {
                     position = Mathf.Max(1, d.place), slot = d.slot, laps = d.laps_completed, you = you, ai = entry != null && entry.Computer, finished = d.finished != 0,
-                    name = ShortName(you ? (!string.IsNullOrEmpty(profileName) ? profileName : !string.IsNullOrEmpty(entry?.name) ? entry.name : "Player") : !string.IsNullOrEmpty(entry?.name) ? entry.name : "Rider " + (d.slot + 1)),
+                    name = second ? SecondPlayerName
+                        : ShortName(first ? (!string.IsNullOrEmpty(profileName) ? profileName : !string.IsNullOrEmpty(entry?.name) ? entry.name : "Player") : you && ownName != null ? ownName : !string.IsNullOrEmpty(entry?.name) ? entry.name : "Rider " + (d.slot + 1)),
                     number = entry?.plate?.number ?? "", raceTime = d.race_time, bestLap = d.best_lap,
                     gapText = you ? "---" : d.finished != 0 ? "FIN" : LapText(Mathf.Clamp(d.laps_completed + 1, 1, Mathf.Max(1, laps))),
                 };
             }
+            if (champPractice)
+            {   // the weekend's PRACTICE: a timing board, not a race: by best lap (riders without a timed lap after, in the game's order)
+                for (int i = 1; i < n; i++) { var x = scratch[i]; int j = i - 1; while (j >= 0 && PracticeBefore(x, scratch[j])) { scratch[j + 1] = scratch[j]; j--; } scratch[j + 1] = x; }
+                for (int i = 0; i < n; i++) { scratch[i].position = i + 1; scratch[i].gapText = Timed(scratch[i].bestLap) ? PracticeLapText(scratch[i].bestLap) : "NO TIME"; }
+            }
             // place order (insertion sort: at most RxRiderCap.Max, no garbage)
-            for (int i = 1; i < n; i++) { var x = scratch[i]; int j = i - 1; while (j >= 0 && scratch[j].position > x.position) { scratch[j + 1] = scratch[j]; j--; } scratch[j + 1] = x; }
+            else for (int i = 1; i < n; i++) { var x = scratch[i]; int j = i - 1; while (j >= 0 && scratch[j].position > x.position) { scratch[j + 1] = scratch[j]; j--; } scratch[j + 1] = x; }
             for (int i = 0; i < n; i++) { standings.Add(scratch[i]); if (scratch[i].you) youRow = i; }
+        }
+
+        static bool Timed(float lap) => lap > 0f && lap < 1e30f;
+        static bool PracticeBefore(HudStanding x, HudStanding y)
+        {
+            bool tx = Timed(x.bestLap), ty = Timed(y.bestLap);
+            if (tx != ty) return tx;
+            return tx ? x.bestLap < y.bestLap : x.position < y.position;
+        }
+        static readonly Dictionary<int, string> s_lapText = new Dictionary<int, string>();
+        /// "1:02.345" (a best lap in seconds), cached by the millisecond.
+        public static string PracticeLapText(float seconds)
+        {
+            int ms = Mathf.RoundToInt(seconds * 1000f);
+            if (s_lapText.TryGetValue(ms, out var t)) return t;
+            t = Reflex.Port.Practice.RxPractice.LapText(ms);
+            if (s_lapText.Count > 512) s_lapText.Clear();
+            s_lapText[ms] = t;
+            return t;
         }
 
         static readonly Dictionary<string, string> s_short = new Dictionary<string, string>(StringComparer.Ordinal);

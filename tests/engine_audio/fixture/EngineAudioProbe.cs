@@ -46,8 +46,8 @@ public sealed class EngineAudioProbe : MonoBehaviour
         if (!string.IsNullOrEmpty(pack))
         {
             string id = pack == "first" ? EngineSoundPacks.All.FirstOrDefault()?.id : pack;
-            EngineSoundPacks.DefaultChoice = id ?? "";
-            Debug.Log(Tag + "DEFAULT PACK " + EngineSoundPacks.DefaultChoice);
+            EngineSoundPacks.ProbeChoice = id ?? ""; EngineSoundPacks.Refresh();
+            Debug.Log(Tag + "DEFAULT PACK " + EngineSoundPacks.ProbeChoice);
         }
     }
 

@@ -7,7 +7,8 @@
 //   every mode        RESUME ... TRICK LIBRARY, OPTIONS, QUIT
 //   RESTART           every mode but the Free Ride (needsRestart = FALSE for an eventType of FreeRide); an activated challenge (isAAA) has it again
 //   VEHICLE TUNING    the Free Ride and its challenges (needsVehicleTuning stays TRUE from the FreeRide branch) when the equipped vehicle is the
-//                     player's own (GetEquippedVehicle owner == Player1)
+//                     player's own (GetEquippedVehicle owner == Player1); the port's PRACTICE sessions too (a change in a lap: TUNING, not counted),
+//                     but never a waypoint race, practice included (the owner, 2026-12-09)
 //   VEHICLE LIST      the Free Ride only (needsVehicleSelect; the challenge's isAAA clears it)
 //   the Free Ride map RESUME's container: the location's HUDMapIconId with the rider's arrow ((x + 2048) / 4096 * 388, 388 - (z + 2048) / 4096 * 388);
 //                     an activated challenge shows its title and description instead (ChallengeEventContainer: STR_<ACTIVITY>_TITLE / _DESCRIPTION)
@@ -58,6 +59,8 @@ namespace Reflex.Port.OpenFrontEnd
         public float distance;
         /// PRACTICE (w-lb-practice): the world is a practice session (OriginalWorldRuntime.IsPractice): END PRACTICE, the lap list's tiles.
         public bool practice;
+        /// (waypoint-practice) The practice session rides a waypoint race's runs; the gate being ridden to (gate index + 1) and the gate count (0: none known).
+        public bool waypointPractice; public int gate, gateCount;
         /// RESET TRACK (w-fb-hud) is offered: an offline single-rider ride (ReflexTrackReset.Unavailable: Free Ride, PRACTICE, a race without AI).
         public bool resetTrack;
     }
@@ -68,6 +71,8 @@ namespace Reflex.Port.OpenFrontEnd
         public string title = "PAUSED", caption = "", modeName = "";
         public readonly List<OwnTile> tiles = new List<OwnTile>();
         public bool restart, vehicleTuning, vehicleList, map;
+        /// A PRACTICE session's page (w-watchghost: WATCH GHOST is offered when the ride has a ghost to watch).
+        public bool practice;
         /// RESET TRACK (w-fb-hud): the ruts and tyre tracks back to the untouched track, the rider where he is (ReflexTrackReset).
         public bool resetTrack;
         public int mapIcon = -1; public bool hasBike; public float bikeX, bikeZ, heading;
@@ -88,6 +93,8 @@ namespace Reflex.Port.OpenFrontEnd
     public sealed class OwnResultsRow
     {
         public int slot, rank; public string name; public bool you;
+        public string nation;   // the rider's nation code: its flag left of the name (OuFlags; null / "" for none)
+        public bool you2;   // SPLIT SCREEN (w-split): the second local rider's row, marked as the first's
         public string[] cells;
     }
 
@@ -95,6 +102,7 @@ namespace Reflex.Port.OpenFrontEnd
     public sealed class OwnResultsSpec
     {
         public HudMode mode;
+        public int secondSlot = -1;   // SPLIT SCREEN (w-split): the second local rider's slot (its row is marked too)
         public string title = "RACE RESULTS", caption = "";
         /// 0: no place number (Freestyle, a board of one).
         public int place;
@@ -199,11 +207,17 @@ namespace Reflex.Port.OpenFrontEnd
             return "";
         }
 
-        /// The location's name as the shell lists it ("HILLSGROVE, NY"): any event of the shell's list at that level, else the level's name.
+        /// The location's name as the shell lists it ("HILLSGROVE, NY"): a custom track's own name (its events share their slot's level, so
+        /// never by the level), else any event of the game at that level, else the level's name.
         public static string PlaceName(ReflexEvents.Event ev)
         {
             if (ev == null) return "";
-            try { var any = OpenContent.Events.FirstOrDefault(x => string.Equals(x.Location, ev.location, StringComparison.OrdinalIgnoreCase)); if (any != null && !string.IsNullOrEmpty(any.locationName)) return any.locationName; }
+            try
+            {
+                var any = ev.trackMod != null ? OpenContent.Events.FirstOrDefault(x => x.mod == ev.trackMod)
+                                              : OpenContent.Events.FirstOrDefault(x => x.mod == null && x.ev != null && string.Equals(x.ev.location, ev.location, StringComparison.OrdinalIgnoreCase));
+                if (any != null && !string.IsNullOrEmpty(any.locationName)) return any.locationName;
+            }
             catch (Exception) { }
             return ev.location;
         }
@@ -217,7 +231,14 @@ namespace Reflex.Port.OpenFrontEnd
             {
                 Mode = model.mode == HudMode.None || model.mode == HudMode.FreeRide || model.mode == HudMode.Challenge ? HudMode.Race : model.mode,
                 EventLabel = EventLabel(rt), HasModeResults = rt.HasModeResults, ModeResults = rt.ModeResults, HasRaceHud = rt.HasRaceHud, RaceHud = rt.RaceHud,
+                AllowUnfinishedLocal = RxSplitScreen.Active, SecondSlot = RxSplitScreen.Active ? SecondLocalSlot(rt) : -1,   // SPLIT SCREEN (w-split)
             };
+        }
+        static int SecondLocalSlot(OriginalWorldRuntime rt)
+        {
+            var list = rt.Roster?.entries; if (list == null) return -1;
+            for (int i = 0; i < list.Count; i++) if (list[i].secondLocal) return list[i].slot.slot;
+            return -1;
         }
 
         /// The HUD model filled from the paused world and the context the pause page needs (the Free Ride's map and vehicle, the challenge, the career).
@@ -226,6 +247,9 @@ namespace Reflex.Port.OpenFrontEnd
             var c = new OwnModeContext { eventLabel = EventLabel(rt) };
             if (!rt) return c;
             c.practice = rt.IsPractice;
+            c.waypointPractice = rt.IsWaypointPractice;
+            var wp = rt.Waypoint;
+            if (wp.valid != 0 && wp.gate_count > 0) { c.gate = Mathf.Clamp(wp.gate_index + 1, 0, wp.gate_count); c.gateCount = wp.gate_count; }
             var ev = ReflexEvents.Find(rt.level);
             c.career = rt.OwnedCareerActive;
             c.challengeWorld = ev != null && !string.IsNullOrEmpty(ev.spec.activation);
@@ -292,10 +316,38 @@ namespace Reflex.Port.OpenFrontEnd
                 spec.restartLead = "THE " + m.champStage + " STARTS AGAIN";
                 spec.retireLabel = "RETIRE FROM " + m.champStage; spec.retireTitle = "RETIRE FROM THE " + m.champStage + "?"; spec.retireLead = "YOU ARE CLASSED LAST · THE WEEKEND GOES ON";
                 spec.quitLabel = "QUIT WEEKEND"; spec.quitTitle = "QUIT THE WEEKEND?"; spec.quitLead = "THE WEEKEND ENDS · YOU RETURN TO THE MENU";
+                if (m.champPractice)
+                {   // the weekend's PRACTICE: END PRACTICE leaves it at any time, the best lap kept (the places are the best laps), the weekend goes on
+                    spec.retireLabel = "END PRACTICE"; spec.retireTitle = "END PRACTICE?"; spec.retireLead = "YOUR BEST LAP STANDS · THE WEEKEND GOES ON";
+                    spec.restartLead = "THE PRACTICE STARTS AGAIN";
+                }
+            }
+            if (c.practice && c.waypointPractice)
+            {   // (waypoint-practice) RESUME, RESTART (the run again from the start, in place: no loading, no countdown; the marker wiped), END PRACTICE
+                spec.modeName = "PRACTICE"; spec.caption = "PRACTICE  ·  " + where; spec.practice = true;
+                spec.vehicleTuning = c.ownVehicle;   // the rider's own vehicle: tuned between runs (a change during a run leaves it uncounted: TUNING; the owner, 2026-12-13)
+                spec.quitLabel = "END PRACTICE"; spec.quitTitle = "END PRACTICE?"; spec.quitLead = "YOU RETURN TO THE PRACTICE SETUP";
+                spec.restartLead = "THE RUN STARTS AGAIN AT THE START  ·  THE SPAWN MARKER IS WIPED";
+                var p = Reflex.Port.Practice.RxPractice.Summary();
+                var runs = Reflex.Port.Practice.RxPractice.Session;
+                int clean = 0; foreach (var l in runs) if (l.invalid == null) clean++;
+                t.Add(new OwnTile("RUN", (runs.Length + 1).ToString(CultureInfo.InvariantCulture)));
+                if (c.gateCount > 0) t.Add(new OwnTile("GATE", c.gate + " / " + c.gateCount));
+                if (p.last != null) t.Add(new OwnTile("LAST RUN", Reflex.Port.Practice.RxPractice.LapText(p.last.ms) + (p.last.invalid != null ? "  ·  " + p.last.invalid : ""), p.last.invalid == null ? null : "gold"));
+                if (p.best != null) t.Add(new OwnTile("SESSION BEST", Reflex.Port.Practice.RxPractice.LapText(p.best.ms), "good"));
+                t.Add(new OwnTile("CLEAN RUNS", clean + " / " + runs.Length));
+                spec.challengeTitle = "RESTART";
+                spec.challengeText = (ReflexSettings.SpawnMarkers
+                    ? "PRESS " + OriginalSpawnMarker.RideControls() + " WHILE RIDING TO RESTART THE RUN AT ONCE. HOLD " + OriginalSpawnMarker.SetControls() + " TO SET A SPAWN MARKER: THEN "
+                      + OriginalSpawnMarker.RideControls() + " RIDES BACK TO IT AND THE RUN IS NOT COUNTED (MARKER); RESTART HERE WIPES IT. "
+                    : "TURN ON SPAWN MARKERS (OPTIONS) TO RESTART THE RUN WITH ONE BUTTON. ")
+                    + "A RUN COUNTS FROM THE START WITH EVERY GATE, NO CUT, NO TRACK RESET AND NO TUNING CHANGE.";
+                return spec;
             }
             if (c.practice)
             {   // PRACTICE (w-lb-practice): RESUME, RESTART (a new session from the gate, its lap list empty), END PRACTICE (the practice setup)
-                spec.modeName = "PRACTICE"; spec.caption = "PRACTICE  ·  " + where;
+                spec.modeName = "PRACTICE"; spec.caption = "PRACTICE  ·  " + where; spec.practice = true;
+                spec.vehicleTuning = c.ownVehicle;   // the rider's own vehicle: tuned between laps (a change in a lap leaves it uncounted)
                 spec.quitLabel = "END PRACTICE"; spec.quitTitle = "END PRACTICE?"; spec.quitLead = "YOU RETURN TO THE PRACTICE SETUP";
                 spec.restartLead = "THE PRACTICE STARTS AGAIN FROM THE GATE";
                 var p = Reflex.Port.Practice.RxPractice.Summary();
@@ -407,7 +459,7 @@ namespace Reflex.Port.OpenFrontEnd
         /// The results page of a settled snapshot.
         public static OwnResultsSpec Results(OwnRaceResultsSnapshot s)
         {
-            var spec = new OwnResultsSpec { mode = s.Mode };
+            var spec = new OwnResultsSpec { mode = s.Mode, secondSlot = s.SecondSlot };
             string where = !string.IsNullOrEmpty(s.EventLabel) ? s.EventLabel : ReflexHudModel.ModeName(s.Mode, -1);
             spec.caption = where;
             OwnRaceResultsSnapshot.Row mine = null;
@@ -429,7 +481,7 @@ namespace Reflex.Port.OpenFrontEnd
 
         // POS: the rider's number on the original's page (Index + 1, the standings order), unique; the header's place is the local row's
         static void Own(OwnResultsSpec spec, OwnRaceResultsSnapshot.Row r, string[] cells)
-            => spec.rows.Add(new OwnResultsRow { slot = r.Slot, rank = r.HasValidRank ? r.Position : 0, name = r.Name, you = r.IsLocal, cells = cells });
+            => spec.rows.Add(new OwnResultsRow { slot = r.Slot, rank = r.HasValidRank ? r.Position : 0, name = r.Name, nation = r.IsLocal ? Reflex.Port.Options.ReflexSettings.Nation : null, you = r.IsLocal, you2 = !r.IsLocal && r.Slot == spec.secondSlot, cells = cells });
 
         static void RaceResults(OwnResultsSpec spec, OwnRaceResultsSnapshot s, OwnRaceResultsSnapshot.Row mine)
         {

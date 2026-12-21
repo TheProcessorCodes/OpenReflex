@@ -23,6 +23,18 @@
 //   preview   the garage's VEHICLE list previews the focused vehicle in the hero spot itself, close and large, the rider out of the picture (the
 //             models read on a worker thread first; nothing walks while browsing); a pick walks it in with the rider, leaving returns the equipped
 //             thread first; no walk while browsing).
+//   UNTAMED   OPTIONS > OPEN REFLEX > LOADING COMPOUND UNTAMED (issue #145; ReflexSettings.LoadingCompoundUntamed, read as stored, also while
+//             DISABLE COMPOUND is on: that option is about the event load only) draws MX vs ATV Untamed's Loading Compound instead, the Untamed
+//             import's custom track Mods/Tracks/Untamed/compound (OpenLoadArena.UntamedCompound; level stem Beta_Fmx_Track_Slot_1). It is read by
+//             its NAMESPACED name ("modtrack:Untamed/compound>Beta_Fmx_Track_Slot_1": TrackMods.NamespacedLevel), so the track's own install
+//             answers it without TrackMods.Bind: the global binding (TrackMods.Bound and the core's mount, RxCustomTrack), which the event flow
+//             sets (OpenEventPrestart.Begin, ReflexEventSelect.Awake) and the load arena's warm session borrows (OpenArenaWarm), is never touched,
+//             and a stale binding left by the last event cannot match the name either. Without the track, or when it cannot be read, the Reflex
+//             compound (logged). Its shot (the hero spot, the rider's turn, the camera's angles, fit and field of view) is the UNTAMED SHOT
+//             block below: placeholders awaiting the owner's choice, REFLEX_MENU3D_SHOT overrides them without a recompile, and in the editor the
+//             live values on this component (the Inspector of "Menu world ...") move the shot while it runs. The compound's status boards and
+//             its tutorial props are UI_Compound's own: not looked for in the Untamed hall. A change of the setting rebuilds the world on the
+//             way back to the hub (OpenShell.WorldFollowSetting).
 // REFLEX_MENU3D=0 (or OpenReflex.Menu3D = 0 in the preferences) keeps the 2D pictures.
 using System;
 using System.Collections.Generic;
@@ -62,6 +74,56 @@ namespace Reflex.Port.OpenFrontEnd
         public const string Level = "UI_Compound";
         /// The hero spot (feet; the compound's central plateau, flat and open behind for the walk). y comes from the terrain.
         public static Vector3 HeroSpot = new Vector3(4f, 0f, 16f);
+
+        // ---- the UNTAMED SHOT: the menu world in MX vs ATV Untamed's Loading Compound (LOADING COMPOUND UNTAMED).
+        // The OWNER'S CHOICE (2026-12-08, marked on a top-down picture of the hall): the bike pushed onto the deck of the tabletop in the main
+        // track's lower straight, the camera up the line the owner drew (from about (-450, -1) through the tabletop to about (180, -170), i.e.
+        // heading (0.955, -0.297): +x and a little -z), behind and above the pair, looking down along it towards the next jumps. The tabletop
+        // (its height map): a ridge across the lane, its face up from x -232 (floor, 11.4 ft) to the deck at x -172 .. -154 (31.4 .. 32.2 ft),
+        // down to the floor by x -112, the deck flat along z from -24 to beyond -140. So the fixed +z push runs ALONG the deck (flat for its 19
+        // ft), not up the face: no turn of the push is needed. (For orientation: the hall's floor spans about x -630 .. 670, z -345 .. 345;
+        // the Free Ride start, StartEntityFreeRide 01..12, is a line from (560, 12.2, 61) to (573, 12.1, 30.5) near the +x end, the riders facing
+        // -x.) Units: feet in the track's world (the scene's own coordinates, as a Free Ride's positions; y comes from the terrain: 32.1 on the
+        // deck, the floor at about 11).
+        //   the push   the vehicle always faces world +z (the garage's frame is not turned): the push-bike walk ends at the spot, coming from
+        //              about 19 ft behind it (-z; the drive-in of a truck, buggy or UTV: DrivePath, from 18 ft left and 34 ft behind), so the
+        //              ground from (x, z - 20) to (x, z) must be open and flat. "Where the bike is pushed to" = UntamedHeroSpot.
+        //   the camera an orbit about the rider and the vehicle (OpenGarageStage, as the Reflex shot): the yaw (degrees; 0 = from the vehicle's
+        //              left, i.e. the camera on -x looking +x; 90 = from its front, on +z looking -z; 180 = its right; 270 = behind), the pitch
+        //              (degrees down onto them), the fit (the fitted distance times this: smaller is closer) and the field of view (degrees,
+        //              vertical). The camera's position follows from them and the screen's composition (the subject right of the menu), so it
+        //              stays right on every aspect ratio and with every vehicle; the log line "[MenuWorld] shot" prints where it ended up.
+        //   the rider  his turn about the vertical (degrees, world; the Reflex shot's -58 turns him towards the camera's side).
+        // Override without a recompile (read when the world is built, i.e. when the front end loads): REFLEX_MENU3D_SHOT=
+        //   "x,z[,riderYaw[,camYaw[,camPitch[,fit[,fov]]]]]" (invariant numbers, any of the later ones may be left out), for whichever compound
+        //   is drawn. In the editor the component's live fields (shotSpot ... shotFov) move the shot while it runs.
+        /// The Untamed hero spot (x, z; y from the terrain): where the push-bike walk ends.
+        public static Vector3 UntamedHeroSpot = new Vector3(-165f, 0f, -70f);   // (the deck's middle, on the owner's line)
+        /// The Untamed rider's turn (degrees about the vertical, world): facing the camera (camera yaw -40 puts it at heading -130 from him).
+        public static float UntamedRiderYaw = -130f;
+        /// The Untamed camera: orbit yaw (-40: behind the vehicle's left, the owner's pick in the live fields, 2026-12-08), pitch 5 (nearly
+        /// level, as the Reflex shot's HubPitch: the owner's call, 2026-12-08), fit (distance scale), field of view (degrees).
+        /// The Untamed ARRIVAL (the owner's call, 2026-12-08): the launch intro's walk-in is shot as the Reflex compound's (camera yaw HubYaw 62,
+        /// in front of the pair as they come towards it; the rider ending at HeroYaw -58); once the bike stops, the camera pans to UntamedCamYaw
+        /// and the rider turns to UntamedRiderYaw together, over ArrivalTurnSeconds. Only the first intro: a skip, REDUCE MOTION or a world
+        /// built later goes straight to the final shot.
+        public static float UntamedArriveCamYaw = 62f, UntamedArriveRiderYaw = -58f, ArrivalTurnSeconds = 1.5f;
+        public static float UntamedCamYaw = -40f, UntamedCamPitch = 5f, UntamedFit = 0.56f, UntamedFov = 32f;
+        /// The Reflex compound's field of view (the rest of its shot: HeroSpot, HeroYaw, HubYaw, HubPitch, HubFit).
+        public static float ReflexFov = 32f, HeroYaw = -58f;
+
+        /// The drawn compound: UI_Compound, or the Untamed track's namespaced level name.
+        public string LevelName { get; private set; } = Level;
+        /// The Untamed Loading Compound is drawn (else the Reflex compound).
+        public bool Untamed { get; private set; }
+        /// The LOADING COMPOUND setting this world was made for (UNTAMED: true, also when the track was missing and the Reflex compound is drawn);
+        /// OpenShell rebuilds the world when the setting no longer says the same.
+        public bool MadeForUntamed { get; private set; }
+        /// The live shot (feet, degrees; set from the constants above when the world is built). Changing them while it runs (the editor's
+        /// Inspector) moves the hero and the camera at the next rest (not during a walk) and logs the new values.
+        [Header("The shot (live: change in Play mode)")]
+        public Vector3 shotSpot; public float shotRiderYaw, shotCamYaw, shotCamPitch, shotFit, shotFov;
+        (Vector3 spot, float riderYaw, float camYaw, float camPitch, float fit, float fov) appliedShot;
         /// Tests: no drift, no turntable turn (a screenshot must not catch them moving).
         public static bool Still;
         /// Tests: the camera is placed by the test (the stages' asks are ignored).
@@ -117,15 +179,30 @@ namespace Reflex.Port.OpenFrontEnd
         {
             Instance = this;
             startedAt = Time.realtimeSinceStartup;
+            // which compound (main thread: the track list is read here, the worker only reads the chosen track's files)
+            MadeForUntamed = Reflex.Port.Options.ReflexSettings.LoadingCompoundUntamed;
+            string untamed = null;
+            if (MadeForUntamed)
+            {
+                var ev = OpenLoadArena.UntamedCompound();   // (null: not installed / not usable; it logs that once)
+                untamed = TrackMods.NamespacedLevel(ev?.trackMod);
+            }
             loading = Task.Run(() =>
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                var content = ReflexLevelContent.Load(Level, new ReflexLevelContent.Options { activity = "FreeRide", scenery = true, terrain = true, tracks = false, ambientLight = "AmbientDirectionalLight" });
+                ReflexLevelContent content = null;
+                if (untamed != null)
+                {
+                    try { content = ReflexLevelContent.Load(untamed, new ReflexLevelContent.Options { activity = "FreeRide", scenery = true, terrain = true, tracks = false }); }
+                    catch (Exception e) { untamedError = e.GetBaseException().Message; content = null; }
+                }
+                content ??= ReflexLevelContent.Load(Level, new ReflexLevelContent.Options { activity = "FreeRide", scenery = true, terrain = true, tracks = false, ambientLight = "AmbientDirectionalLight" });
                 content.TerrainHeights(out var h, out int n, out int sp);
                 try { ReflexPushAnim.Load(); } catch (Exception) { }   // (read with the level: the walk is ready when the hero is)
                 return (content, h, n, sp, sw.Elapsed.TotalSeconds);
             });
         }
+        string untamedError;
 
         void OnDestroy()
         {
@@ -144,6 +221,7 @@ namespace Reflex.Port.OpenFrontEnd
             if (Status == State.Loading && loading != null && loading.IsCompleted) Build();
             if (Status != State.Ready) return;
             float dt = MenuTime.Delta;
+            ApplyLiveShot();
             Frames(dt);
             ReadBump();
             if (regroundAfterWalk && walk == null && Hero != null) { regroundAfterWalk = false; Hero.Reground(); }
@@ -152,8 +230,10 @@ namespace Reflex.Port.OpenFrontEnd
                 HubStage.drift = Vector2.zero;   // (no idle drift: a still shot stays stable to the pixel; the camera moves only between shots and with the walk)
                 HubStage.autoTurn = false;
                 if (LoadingTurn && walk == null && !Still && !OuMotion.Reduced) HubStage.Orbit(LoadingTurnRate * dt, 0f);   // (the event load's arena: a slow turn around them)
+                ArrivalTick(dt);
                 HubStage.Tick(dt);
             }
+            RiderTurnTick(dt);
             if (Hero != null && walk == null && Hero.HoldIdle) Hero.ResumeIdle();   // (no walk holds him: never a frozen rider)
             if (walk != null && OuMotion.Reduced) FinishWalk();
             if (Hero != null && walk == null && !OuMotion.Reduced) Hero.Animate(dt);
@@ -235,12 +315,16 @@ namespace Reflex.Port.OpenFrontEnd
                 if (loading.IsFaulted) throw loading.Exception?.GetBaseException() ?? new Exception("the level was not read");
                 var r = loading.Result;
                 ReadSeconds = (float)r.seconds;
+                LevelName = r.content.level;
+                Untamed = LevelName != Level;
+                if (untamedError != null) Debug.LogWarning("[MenuWorld] the Untamed Loading Compound could not be read (" + untamedError + "): the Reflex compound is drawn");
+                ResetShot();
                 // the camera (the level's renderer goes on it)
                 var cgo = new GameObject("Menu camera");
                 cgo.transform.SetParent(transform, false);
                 Camera = cgo.AddComponent<Camera>();
                 Camera.clearFlags = CameraClearFlags.SolidColor; Camera.backgroundColor = Color.black;
-                Camera.fieldOfView = 32f; Camera.nearClipPlane = 0.5f; Camera.farClipPlane = 8000f;
+                Camera.fieldOfView = shotFov; Camera.nearClipPlane = 0.5f; Camera.farClipPlane = 8000f;
                 Camera.depth = -1f; Camera.allowHDR = true; Camera.allowMSAA = false;
                 cgo.tag = "MainCamera";
                 var data = UnityEngine.Rendering.Universal.CameraExtensions.GetUniversalAdditionalCameraData(Camera);
@@ -250,16 +334,17 @@ namespace Reflex.Port.OpenFrontEnd
                 sun = sgo.AddComponent<Light>(); sun.type = LightType.Directional; sun.intensity = 2.3f; sun.color = new Color(1f, 0.95f, 0.86f); sun.shadows = LightShadows.Soft;   // (as the race scene's Sun)
                 RenderSettings.sun = sun;
                 // the terrain (built from the height map, as the core's grid gives it in a race)
-                var tgo = new GameObject("Menu world terrain (the height map of " + Level + ")");
+                var tgo = new GameObject("Menu world terrain (the height map of " + LevelName + ")");
                 tgo.transform.SetParent(transform, false);
                 terrain = tgo.AddComponent<OriginalTerrain>();
                 // the level: loads in LoadFrom (not in Awake)
-                var lgo = new GameObject("Original level " + Level);
+                var lgo = new GameObject("Original level " + LevelName);
                 lgo.SetActive(false);
                 lgo.transform.SetParent(transform, false);
                 LevelObject = lgo.AddComponent<OriginalLevel>();
                 LevelObject.loadOnAwake = false; LevelObject.terrain = terrain; LevelObject.gameCamera = Camera; LevelObject.animateGates = false;
-                LevelObject.level = Level;
+                LevelObject.level = LevelName;
+                if (Untamed) name = "Menu world (the Untamed Loading Compound " + LevelName + ", read from the track at run time)";
                 lgo.SetActive(true);
                 LevelObject.LoadFrom(r.content);
                 if (LevelObject.Content == null) throw new Exception("the level could not be built");
@@ -269,8 +354,11 @@ namespace Reflex.Port.OpenFrontEnd
                     var info = new ReflexTerrainInfo { samples = (uint)r.samples, stride = (uint)r.samples, spacing = r.spacing, min_x = -half, min_z = -half, max_x = half, max_z = half, gain = 2f };
                     terrain.Build(info, r.heights, null);
                 }
-                HideTutorialProps();
-                try { Boards = new OpenStatusBoards(this, LevelObject); } catch (Exception e) { Debug.LogWarning("[MenuWorld] status boards: " + e.Message); Boards = null; }
+                if (!Untamed)
+                {   // (UI_Compound's own furniture: the Untamed hall has neither)
+                    HideTutorialProps();
+                    try { Boards = new OpenStatusBoards(this, LevelObject); } catch (Exception e) { Debug.LogWarning("[MenuWorld] status boards: " + e.Message); Boards = null; }
+                }
                 if (Environment.GetEnvironmentVariable("REFLEX_MENU3D_DUMP") == "1") 
                 {
                     Debug.Log("[MenuWorld] materials:\n" + LevelObject.Content.DescribeMaterials());
@@ -288,15 +376,19 @@ namespace Reflex.Port.OpenFrontEnd
                 if (LevelObject.Pipeline) { LevelObject.Pipeline.convergeAdaptation = true; convergeFrames = 4; }
                 MenuFrameRate();
                 OpenMenuWorldProbe.Attach(this);
-                groundY = GroundAt(HeroSpot.x, HeroSpot.z);
-                var heroPos = new Vector3(HeroSpot.x, groundY, HeroSpot.z);
-                Hero = new FeGarage(transform, heroPos, Camera, 0) { besideLeft = true, yawOverride = -58f, groundAt = DrawnGroundAt };
+                if (Untamed && !terrain.UnityTerrain && LevelObject.Anchors is IReadOnlyList<SpawnAnchor> starts && starts.Count > 0) noTerrainY = starts[0].position.y;   // (no height map: the Free Ride start's floor)
+                groundY = GroundAt(shotSpot.x, shotSpot.z);
+                var heroPos = new Vector3(shotSpot.x, groundY, shotSpot.z);
+                arrival = Untamed && OpenShell.IntroAhead ? (UntamedArriveCamYaw, UntamedArriveRiderYaw) : ((float, float)?)null; arrivalT = -1f;
+                Hero = new FeGarage(transform, heroPos, Camera, 0) { besideLeft = true, yawOverride = arrival?.riderYaw ?? shotRiderYaw, groundAt = DrawnGroundAt };
                 Hero.CameraSink = SetCamera;
-                HubStage = new OpenGarageStage(Hero) { autoTurn = false, lift = 0.0f, fitScale = HubFit };
+                HubStage = new OpenGarageStage(Hero) { autoTurn = false, lift = 0.0f, fitScale = shotFit };
+                appliedShot = (shotSpot, shotRiderYaw, shotCamYaw, shotCamPitch, shotFit, shotFov);
                 Status = State.Ready;
                 BuildSeconds = (float)sw.Elapsed.TotalSeconds;
                 ReadySeconds = Time.realtimeSinceStartup - startedAt;
-                Debug.Log($"[MenuWorld] {Level} ready: read {ReadSeconds:F2} s (worker), build {BuildSeconds:F2} s (main thread), {ReadySeconds:F2} s from the start; hero spot {heroPos}; " +
+                Debug.Log($"[MenuWorld] {LevelName} ready{(Untamed ? " (LOADING COMPOUND UNTAMED)" : MadeForUntamed ? " (LOADING COMPOUND UNTAMED, but the Reflex compound: the Untamed track is not there)" : "")}: " +
+                          $"read {ReadSeconds:F2} s (worker), build {BuildSeconds:F2} s (main thread), {ReadySeconds:F2} s from the start; hero spot {heroPos}; {ShotText()}; " +
                           $"walk {(ReflexPushAnim.Load() != null ? "SC_CC_Anim_PushBike2" : "none: " + ReflexPushAnim.Error)}\n{LevelObject.report}");
             }
             catch (Exception e)
@@ -358,8 +450,9 @@ namespace Reflex.Port.OpenFrontEnd
         {
             var t = terrain ? terrain.UnityTerrain : null;
             if (t) return t.SampleHeight(new Vector3(x, 0, z)) + t.transform.position.y;
-            return 0f;
+            return noTerrainY;
         }
+        float noTerrainY;
 
         // ---- the ground as drawn (w-fb-models): the terrain's vertices are raised by RT_Bump's displacement (RfxRTBumpDisplace: the bump
         // models' blue channel, sampled at the mip whose texel spans two height-map cells), so the compound's floor stands up to a foot above the
@@ -395,7 +488,8 @@ namespace Reflex.Port.OpenFrontEnd
             if (!t || !rb || rb.draws == null || rb.draws.Count == 0) { BumpMax = 0f; return; }
             using var perf = Reflex.Port.Platform.ReflexMenuPerf.Measure("ground displacement read");
             float span = BumpSpan; int size = BumpTexels; float texel = span / size;
-            float x0 = HeroSpot.x - span * 0.5f, z0 = HeroSpot.z - span * 0.5f;
+            var at = appliedShot.spot;   // (the hero spot when it was read; a spot moved live outside the square stands on the plain terrain)
+            float x0 = at.x - span * 0.5f, z0 = at.z - span * 0.5f;
             var disp = Reflex.Port.Rendering.ReflexRTBump.DisplacementTopDown(rb.draws, x0, z0, span, size);
             if (disp == null) { BumpMax = 0f; return; }
             // a summed-area table for the box averages
@@ -424,7 +518,7 @@ namespace Reflex.Port.OpenFrontEnd
                 }
             bumpVertex = v; BumpMax = max;
             Debug.Log($"[MenuWorld] ground: RT_Bump displacement around the hero spot read ({size}x{size} over {span} ft, {rb.draws.Count} bump draws): up to {max:F3} ft; " +
-                      $"at the spot {BumpAt(HeroSpot.x, HeroSpot.z):F3} ft");
+                      $"at the spot {BumpAt(at.x, at.z):F3} ft");
             if (Hero != null && walk == null) { Hero.Reground(); Debug.Log($"[MenuWorld] hero on the drawn ground: vehicle {Hero.BikeGroundLift:+0.000;-0.000} ft, rider {Hero.RiderGroundLift:+0.000;-0.000} ft"); }
             else regroundAfterWalk = true;
         }
@@ -444,6 +538,61 @@ namespace Reflex.Port.OpenFrontEnd
         /// The camera jumps to where it is asked (tests).
         public void SnapCamera() { camSnap = true; WalkOffset = walkTarget; }
 
+        // ------------------------------------------------------------------------------------------------ the shot's values
+
+        /// The live shot from the drawn compound's constants (the UNTAMED SHOT block, or the Reflex compound's), then REFLEX_MENU3D_SHOT.
+        void ResetShot()
+        {
+            if (Untamed) { shotSpot = UntamedHeroSpot; shotRiderYaw = UntamedRiderYaw; shotCamYaw = UntamedCamYaw; shotCamPitch = UntamedCamPitch; shotFit = UntamedFit; shotFov = UntamedFov; }
+            else { shotSpot = HeroSpot; shotRiderYaw = HeroYaw; shotCamYaw = HubYaw; shotCamPitch = HubPitch; shotFit = HubFit; shotFov = ReflexFov; }
+            var env = Environment.GetEnvironmentVariable("REFLEX_MENU3D_SHOT");
+            if (string.IsNullOrWhiteSpace(env)) return;
+            var v = env.Split(',');
+            bool Num(int i, ref float f)
+            {
+                if (i >= v.Length || !float.TryParse(v[i].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float x)) return false;
+                f = x; return true;
+            }
+            float sx = shotSpot.x, sz = shotSpot.z;
+            Num(0, ref sx); Num(1, ref sz); shotSpot = new Vector3(sx, 0f, sz);
+            Num(2, ref shotRiderYaw); Num(3, ref shotCamYaw); Num(4, ref shotCamPitch); Num(5, ref shotFit); Num(6, ref shotFov);
+            shotFit = Mathf.Clamp(shotFit, 0.1f, 5f); shotFov = Mathf.Clamp(shotFov, 5f, 120f);
+            Debug.Log("[MenuWorld] REFLEX_MENU3D_SHOT=\"" + env + "\": the shot overridden");
+        }
+
+        /// The shot as a log line, with the REFLEX_MENU3D_SHOT value that gives it and where the camera is now.
+        public string ShotText()
+        {
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            string F(float f) => f.ToString("0.##", c);
+            var s = appliedShot;
+            return $"shot: spot ({F(s.spot.x)}, {F(s.spot.z)}) rider yaw {F(s.riderYaw)}, camera yaw {F(s.camYaw)} pitch {F(s.camPitch)} fit {F(s.fit)} fov {F(s.fov)}" +
+                   (camHave ? $", camera at ({F(wantEye.x)}, {F(wantEye.y)}, {F(wantEye.z)}) looking at ({F(wantLook.x)}, {F(wantLook.y)}, {F(wantLook.z)})" : "") +
+                   $" (REFLEX_MENU3D_SHOT=\"{F(s.spot.x)},{F(s.spot.z)},{F(s.riderYaw)},{F(s.camYaw)},{F(s.camPitch)},{F(s.fit)},{F(s.fov)}\")";
+        }
+
+        /// The live fields changed (the editor's Inspector): the hero moved / turned, the camera's angles, fit and field of view, at the next
+        /// rest (not during a walk or in the garage's own shots), logged.
+        void ApplyLiveShot()
+        {
+            var want = (shotSpot, shotRiderYaw, shotCamYaw, shotCamPitch, shotFit, shotFov);
+            if (want == appliedShot || walk != null || Hero == null || HubStage == null || Current == Mode.Garage) return;
+            if (arrival != null) { arrival = null; arrivalT = -1f; Hero.yawOverride = appliedShot.riderYaw; }   // (a live change ends the arrival)
+            var was = appliedShot; appliedShot = want;
+            shotFit = appliedShot.fit = Mathf.Clamp(shotFit, 0.1f, 5f); shotFov = appliedShot.fov = Mathf.Clamp(shotFov, 5f, 120f);
+            if (Camera) Camera.fieldOfView = shotFov;
+            if (was.spot.x != shotSpot.x || was.spot.z != shotSpot.z)
+            {
+                groundY = GroundAt(shotSpot.x, shotSpot.z);
+                Hero.root.transform.position = new Vector3(shotSpot.x, groundY, shotSpot.z);
+                Hero.Restand(); Hero.Reground();
+            }
+            if (was.riderYaw != shotRiderYaw) { Hero.yawOverride = shotRiderYaw; Hero.Restand(); }
+            ApplyHubView();
+            HubStage.SetAngles(shotCamYaw, shotCamPitch); HubStage.Frame(OpenGarageStage.Shot.Overview, false, true); SnapCamera();
+            Debug.Log("[MenuWorld] the shot changed live: " + ShotText());
+        }
+
         // ------------------------------------------------------------------------------------------------ modes
 
         /// The hub (and the pages over it): the hero framed in the part of the screen right of the menu (view: OpenGarageStage.viewCenter /
@@ -457,8 +606,8 @@ namespace Reflex.Port.OpenFrontEnd
             EndPreview();
             hubView = (viewCenter, viewHeight, screenAspect, viewAspect);
             ApplyHubView();
-            if (was == Mode.Garage) { EaseCamera(); Hero.CameraSink = SetCamera; }
-            if (walk == null) { HubStage.holdAim = false; HubStage.SetAngles(HubYaw, HubPitch); HubStage.Frame(OpenGarageStage.Shot.Overview, false, was != Mode.Garage && !camHave); }
+            if (was == Mode.Garage) { EaseCamera(); Hero.CameraSink = SetCamera; if (Untamed) TurnRider(arrival?.riderYaw ?? appliedShot.riderYaw); }
+            if (walk == null) { HubStage.holdAim = false; HubStage.SetAngles(CamYawNow, appliedShot.camPitch); HubStage.Frame(OpenGarageStage.Shot.Overview, false, was != Mode.Garage && !camHave); }
         }
         (Vector2 center, float height, float screenAspect, float aspect) hubView = (Vector2.zero, 1f, 16f / 9f, 1f);
         bool intro;
@@ -472,10 +621,40 @@ namespace Reflex.Port.OpenFrontEnd
                 if (intro == value || Status != State.Ready) { intro = value; return; }
                 intro = value;
                 ApplyHubView();
-                if (!intro) EaseCamera(IntroEaseSeconds);
+                if (!intro) { bool turn = ArrivalBegin(); EaseCamera(turn ? ArrivalTurnSeconds : IntroEaseSeconds); }
                 if (HubStage != null && intro) { HubStage.holdAim = false; HubStage.Frame(OpenGarageStage.Shot.Overview, false, true); SnapCamera(); }   // (the intro's shot from its first frame)
                 else if (walk == null && HubStage != null) HubStage.Frame(OpenGarageStage.Shot.Overview, false);
             }
+        }
+        // ---- the arrival (UntamedArriveCamYaw): the intro's angles until the bike stops, then the pan and the rider's turn to the final shot
+        (float camYaw, float riderYaw)? arrival; float arrivalT = -1f;
+        float CamYawNow => arrival?.camYaw ?? appliedShot.camYaw;
+        /// The intro's walk ended (Intro off): the pan starts (true), or with REDUCE MOTION / no walk-in the final shot at once (false).
+        bool ArrivalBegin()
+        {
+            if (arrival == null || arrivalT >= 0f) return arrivalT >= 0f;
+            if (OuMotion.Reduced || walk != null || Hero == null || HubStage == null) { ArrivalSettle(); return false; }
+            arrivalT = 0f;
+            Debug.Log($"[MenuWorld] arrival: the camera pans {arrival.Value.camYaw:0} -> {appliedShot.camYaw:0}, the rider turns {arrival.Value.riderYaw:0} -> {appliedShot.riderYaw:0} over {ArrivalTurnSeconds:0.0} s");
+            return true;
+        }
+        void ArrivalTick(float dt)
+        {
+            if (arrival == null || arrivalT < 0f || Hero == null || HubStage == null) return;
+            if (walk != null || Current == Mode.Garage) { ArrivalSettle(); return; }
+            arrivalT += dt;
+            float u = Mathf.Clamp01(arrivalT / Mathf.Max(0.05f, ArrivalTurnSeconds)); u = u * u * (3f - 2f * u);
+            Hero.yawOverride = Mathf.LerpAngle(arrival.Value.riderYaw, appliedShot.riderYaw, u);
+            HubStage.SetAngles(Mathf.LerpAngle(arrival.Value.camYaw, appliedShot.camYaw, u), appliedShot.camPitch);
+            if (u >= 1f) { arrival = null; arrivalT = -1f; }
+        }
+        /// The final shot at once (a skip, the intro's end without a pan, REDUCE MOTION); a pan under way runs on to its end.
+        public void ArrivalSettle(bool evenTurning = false)
+        {
+            if (arrival == null || (arrivalT >= 0f && !evenTurning)) return;
+            arrival = null; arrivalT = -1f;
+            if (Hero != null) Hero.yawOverride = appliedShot.riderYaw;
+            if (HubStage != null && walk == null && Current != Mode.Garage) { HubStage.SetAngles(appliedShot.camYaw, appliedShot.camPitch); HubStage.Frame(OpenGarageStage.Shot.Overview, false); }
         }
         public static float IntroFit = 0.8f, IntroEaseSeconds = 0.75f, IntroLookAhead = 0.8f, MachineFitScale = 1.5f;
         public static Vector2 IntroCenter = new Vector2(0.36f, 0.04f);
@@ -484,7 +663,7 @@ namespace Reflex.Port.OpenFrontEnd
             if (HubStage == null) return;
             float big = Hero?.VehicleKind == "machine" ? MachineFitScale : 1f;   // (a truck, a buggy, a UTV and the rider beside it need a wider shot)
             if (intro) { HubStage.viewCenter = IntroCenter; HubStage.viewHeight = 0.86f; HubStage.screenAspect = hubView.screenAspect; HubStage.SetAspect(0.9f); HubStage.fitScale = IntroFit * big; }
-            else { HubStage.viewCenter = hubView.center; HubStage.viewHeight = hubView.height; HubStage.screenAspect = hubView.screenAspect; HubStage.SetAspect(hubView.aspect); HubStage.fitScale = HubFit * big; }
+            else { HubStage.viewCenter = hubView.center; HubStage.viewHeight = hubView.height; HubStage.screenAspect = hubView.screenAspect; HubStage.SetAspect(hubView.aspect); HubStage.fitScale = appliedShot.fit * big; }
         }
         /// The hub's camera angles about the hero (OpenGarageStage: yaw 0 = the vehicle's left, 90 = its front).
         public static float HubYaw = 62f, HubPitch = 5f, HubFit = 0.56f;
@@ -493,8 +672,30 @@ namespace Reflex.Port.OpenFrontEnd
         public void GarageMode()
         {
             if (Status != State.Ready) return;
-            if (Current != Mode.Garage) EaseCamera();
+            bool enter = Current != Mode.Garage;
+            if (enter) EaseCamera();
             Current = Mode.Garage;
+            if (enter && Untamed) { ArrivalSettle(true); TurnRider(UntamedGarageRiderYaw); }   // (a pan under way ends: the garage's shots take over)
+        }
+
+        // ---- the rider's turn between the hub and the garage (Untamed: the hub's final turn faces the -40 camera; the garage's shots want
+        // him as he stands in the Reflex compound, UntamedGarageRiderYaw), eased with the camera's change of shot
+        /// The Untamed rider's turn in the garage (degrees, world): the Reflex compound's HeroYaw, as the walk-in ends.
+        public static float UntamedGarageRiderYaw = -58f, RiderTurnSeconds = 1.1f;
+        float riderTurnFrom, riderTurnGoal, riderTurnT = -1f;
+        void TurnRider(float goal)
+        {
+            if (Hero == null) return;
+            riderTurnFrom = Hero.yawOverride ?? goal; riderTurnGoal = goal; riderTurnT = 0f;
+        }
+        void RiderTurnTick(float dt)
+        {
+            if (riderTurnT < 0f || Hero == null) return;
+            if (OuMotion.Reduced || walk != null) { Hero.yawOverride = riderTurnGoal; riderTurnT = -1f; return; }
+            riderTurnT += dt;
+            float u = Mathf.Clamp01(riderTurnT / Mathf.Max(0.05f, RiderTurnSeconds)); u = u * u * (3f - 2f * u);
+            Hero.yawOverride = Mathf.LerpAngle(riderTurnFrom, riderTurnGoal, u);
+            if (u >= 1f) riderTurnT = -1f;
         }
 
         // ------------------------------------------------------------------------------------------------ the hero
@@ -558,7 +759,7 @@ namespace Reflex.Port.OpenFrontEnd
             public int serial; public float bikeDy;
             // ATVs (no original push of an ATV exists: the bike's walk, the walker clear of the wider body, his nearer hand on the left grip)
             public Vector3 riderShift; public Matrix4x4? grip;
-            public List<(Transform part, Vector3 pivot)> wheels; public float wheelRadius = 1f;
+            public List<(Transform part, Vector3 pivot, Vector3 axle)> wheels; public float wheelRadius = 1f;
             // trucks, buggies and UTVs: driven in (no original exit animation exists: the driver is cut to the idle beside it at the stop)
             public bool drive; public ReflexRiderAnim steer; public Matrix4x4 seat; public Vector3[] path; public float pathLength, driveSeconds;
             public float[] arc;
@@ -611,8 +812,8 @@ namespace Reflex.Port.OpenFrontEnd
                     float leftmost = Hero.BikeBounds(out var vb) ? vb.min.x - Hero.BikeRestOrigin.x : -1.2f;
                     w.riderShift = new Vector3(Mathf.Min(0f, leftmost + 1.25f), 0, 0);
                 }
-                w.wheels = Hero.WheelParts();
-                if (w.wheels.Count > 0) w.wheelRadius = Mathf.Max(0.5f, Hero.BikeRestOrigin.y + w.wheels[0].pivot.y);
+                w.wheels = Hero.WheelParts(out float centreY);
+                if (w.wheels.Count > 0) w.wheelRadius = Mathf.Max(0.5f, Hero.BikeRestOrigin.y + centreY);
                 w.clipToWorld = Matrix4x4.Translate(Hero.root.transform.position) * w.clipToGarage * Matrix4x4.Translate(w.riderShift);
                 // the walker's feet on the floor: his lowest foot at the clip's end against the idle stance's
                 anim.Pose(w.bind, anim.Length, w.clipToWorld, 0f, w.pose);
@@ -641,6 +842,7 @@ namespace Reflex.Port.OpenFrontEnd
         public void FinishWalk()
         {
             CancelWalk();
+            ArrivalSettle(true);
             WalkOffset = Vector3.zero;
             if (HubStage != null) { HubStage.aimOffset = Vector3.zero; HubStage.Refit(); }
             SnapCamera();
@@ -679,7 +881,7 @@ namespace Reflex.Port.OpenFrontEnd
             var sw = System.Diagnostics.Stopwatch.StartNew();
             ApplyWalk();
             walkMs += sw.Elapsed.TotalMilliseconds; walkFrames++;
-            if (walk == null) Debug.Log($"[MenuWorld] walk done: {walkFrames} frames, {walkMs / Math.Max(1, walkFrames):F2} ms per frame (main thread)");
+            if (walk == null) Debug.Log($"[MenuWorld] walk done: {walkFrames} frames, {walkMs / Math.Max(1, walkFrames):F2} ms per frame (main thread); {ShotText()}");
         }
 
         /// Tests: the walk at a time (seconds; past the clip's length: the settling blend).
@@ -698,8 +900,8 @@ namespace Reflex.Port.OpenFrontEnd
                     pose = new float[OriginalRider.OriginalBoneCount * 16], idle = new float[OriginalRider.OriginalBoneCount * 16], mixed = new float[OriginalRider.OriginalBoneCount * 16],
                     path = DrivePath, driveSeconds = DriveSeconds,
                 };
-                w.wheels = Hero.WheelParts();
-                w.wheelRadius = w.wheels.Count > 0 ? Mathf.Max(0.5f, Hero.BikeRestOrigin.y + w.wheels[0].pivot.y) : 1.5f;
+                w.wheels = Hero.WheelParts(out float centreY);
+                w.wheelRadius = w.wheels.Count > 0 ? Mathf.Max(0.5f, Hero.BikeRestOrigin.y + centreY) : 1.5f;
                 // the path's arc length (64 steps): the vehicle moves along it at an even pace that eases to the stop
                 w.arc = new float[65]; var prev = Bezier(w.path, 0f);
                 for (int i = 1; i <= 64; i++) { var p = Bezier(w.path, i / 64f); w.arc[i] = w.arc[i - 1] + Vector3.Distance(prev, p); prev = p; }
@@ -782,8 +984,8 @@ namespace Reflex.Port.OpenFrontEnd
         static void SpinWheels(Walk w, float rolledFeet)
         {
             if (w.wheels == null) return;
-            var r = Quaternion.AngleAxis(rolledFeet / w.wheelRadius * Mathf.Rad2Deg, Vector3.right);
-            foreach (var (part, pivot) in w.wheels) if (part) { part.localRotation = r; part.localPosition = pivot - r * pivot; }
+            float deg = rolledFeet / w.wheelRadius * Mathf.Rad2Deg;
+            foreach (var (part, pivot, axle) in w.wheels) if (part) { var r = Quaternion.AngleAxis(deg, axle); part.localRotation = r; part.localPosition = pivot - r * pivot; }
         }
 
         void ApplyWalk()

@@ -7,7 +7,9 @@
 #include "career_properties.h"
 #include "race_misc.h"
 #include "build_activity_int.h"
+#include "ai_bikes.h"
 #include <string.h>
+#include <stdio.h>
 
 /* ======================================================================================================================== */
 /* UI properties (the UI manager's property store, ui + 0x134): oracle the original accessors, product the event spec          */
@@ -212,6 +214,7 @@ int32_t rx_ai_rider_add_of_class(uint32_t rider, uint32_t cls, uint32_t activity
     if (!U32(ref, 8) || U32(ref, 0) == 0xffffffffu) { ACT_END(L); return -1; }
     const rx_addr set = L + 0x68, vec = L + 0x1c, crit = L + 0x90, out = L + 0x50;
     rx_tbl_rowset_copy(set, rx_tbl_rows(act_column(vct, 0x00936cd4), I32(a_cls, 0)));   /* "VehicleClassId": 00418e50, 004ebce0 */
+    uint32_t drawn_type = 0;                                           /* (port: AI BIKES below) */
     for (;;) {
         uint32_t r = act_rand() % U32(set, 0x1c);
         rx_addr n = LEFT_OF(set);
@@ -221,6 +224,7 @@ int32_t rx_ai_rider_add_of_class(uint32_t rider, uint32_t cls, uint32_t activity
         SU32(L, 0x10, row);
         const uint32_t type = act_cell(vct, 0x00936ce4, row);          /* "VehicleTypeId" */
         rx_tbl_crit_vec_init(vec);
+        drawn_type = type;
         crit_int(vec, crit, 0x00936ce4, type);                         /* VehicleTypeId == the type */
         crit_int(vec, crit, 0x0094cf70, U32(a_rider, 0));              /* AIRiderId == the rider */
         SU32(out, 0, 0xffffffffu); SU32(out, 8, 0);
@@ -230,9 +234,29 @@ int32_t rx_ai_rider_add_of_class(uint32_t rider, uint32_t cls, uint32_t activity
         rx_tbl_rowset_erase(set, row);                                 /* 004f3c60 + 004faa00 + 004f1eb0 */
         rx_tbl_crit_vec_destroy(vec);
     }
-    const uint32_t vid = act_cell(U32(out, 8), 0x0094cf7c, U32(out, 0));   /* "AIVehicleId" */
+    uint32_t vid = act_cell(U32(out, 8), 0x0094cf7c, U32(out, 0));         /* "AIVehicleId" */
     SU32(L, 0x18, vid);
     rx_tbl_crit_vec_destroy(vec);                                      /* 00417590 */
+#ifndef RX_ORACLE
+    {   /* AI BIKES (port addition, ai_bikes.h; B.R.A.A.P.'s BIKE): the roster rider's own bike of the drawn type instead of the AIRider
+         * row's, when the AIRiderVehicle table has that AIVehicle of that type. The draw above is the original's. */
+        const int32_t wish = rx_ai_bikes_wish(U32(a_rider, 0), drawn_type);
+        if (wish >= 0 && (uint32_t)wish != vid) {
+            rx_tbl_crit_vec_init(vec);
+            crit_int(vec, crit, 0x00936ce4, drawn_type);               /* VehicleTypeId == the drawn type */
+            crit_int(vec, crit, 0x0094cf7c, (uint32_t)wish);           /* AIVehicleId == the wish */
+            SU32(out, 0, 0xffffffffu); SU32(out, 8, 0);
+            ACT_CALL(3, rx_tbl_find_first(arv, vec, out));
+            const int found = U32(out, 8) && U32(out, 0) != 0xffffffffu;
+            rx_tbl_crit_vec_destroy(vec);
+            if (found) {
+                fprintf(stderr, "rxcore: AI BIKE rider %u (type %u): AIVehicle %u -> %u\n", (unsigned)U32(a_rider, 0), (unsigned)drawn_type, (unsigned)vid, (unsigned)wish);
+                vid = (uint32_t)wish;
+                SU32(L, 0x18, vid);
+            } else fprintf(stderr, "rxcore: AI BIKE rider %u: no AIVehicle %d of type %u, the game's %u stays\n", (unsigned)U32(a_rider, 0), (int)wish, (unsigned)drawn_type, (unsigned)vid);
+        }
+    }
+#endif
     const uint32_t gear = act_cell(U32(ref, 8), 0x0094cf88, U32(ref, 0));   /* "DefaultRiderGearSetId" */
     SU32(L, 0x10, gear); SU32(L, 0x14, U32(ref, 0));
     rx_addr dn = rx_tbl_cell_string(act_column(U32(ref, 8), 0x0093deac), U32(ref, 0));   /* "DisplayName" (0041a480) */

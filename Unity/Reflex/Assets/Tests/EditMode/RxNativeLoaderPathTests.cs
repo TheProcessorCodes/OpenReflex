@@ -11,11 +11,11 @@ namespace Reflex.Port.RxCore.Tests
         [Test]
         public void NativeBundleUsesHostPlatformFileAndDirectory()
         {
-            bool windows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-            Assert.AreEqual(windows ? "rxcore.dll" : "librxcore.dylib", RxNativeLoader.FileName);
+            bool windows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows), linux = RuntimeInformation.IsOSPlatform(OSPlatform.Linux);
+            Assert.AreEqual(windows ? "rxcore.dll" : linux ? "librxcore.so" : "librxcore.dylib", RxNativeLoader.FileName);
             string root = Path.Combine(Path.GetTempPath(), "Reflex loader path");
-            Assert.AreEqual(Path.Combine(root, windows ? "Plugins/x86_64" : "PlugIns"), RxNativeLoader.PluginDirectory(root, false));
-            Assert.AreEqual(Path.Combine(root, windows ? "Plugins/x86_64" : "Plugins/macOS"), RxNativeLoader.PluginDirectory(root, true));
+            Assert.AreEqual(Path.Combine(root, windows ? "Plugins/x86_64" : linux ? "Plugins" : "PlugIns"), RxNativeLoader.PluginDirectory(root, false));
+            Assert.AreEqual(Path.Combine(root, windows ? "Plugins/x86_64" : linux ? "Plugins/Linux/x86_64" : "Plugins/macOS"), RxNativeLoader.PluginDirectory(root, true));
         }
         [Test]
         public void ExplicitMissingLibraryDoesNotSilentlyUseBundledCore()

@@ -22,6 +22,8 @@
 //     fall back to ENG voice).
 // Every event also carries the game's volume channel (ReflexChannel: Engine / Crowd / DriveOn / Skid / Scenario / VoiceOver / UI /
 // Music / Effects, MXRegistry.xml VolumeChannels) and its max-playbacks limit and behaviour (FEV event header).
+// An imported MX vs ATV Alive engine set (AliveEngineSets) is a library of its own (BuildAliveSet): its folder's FEV and PCM16 FSB, not the
+// install's packages, with the recordings' sync points (syncs) that drive Alive's engine state machine (OriginalWorld/AliveEngineAudio).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -38,12 +40,16 @@ namespace Reflex.Port.Content
         public string key;                  // "<project>[/<bank>]/<stem>.wav" (OriginalAudio.Library file name)
         public ReflexFmod.Fsb bank; public ReflexFmod.Sample sample; public string bankId;
         public string codec;                // mpeg | pcm | ima_adpcm | unknown
-        public int rate => sample.frequency; public int channels => sample.channels; public int lengthSamples => sample.lengthSamples;
+        public int rate => sample != null ? sample.frequency : rawRate; public int channels => sample != null ? sample.channels : rawChannels;
+        public int lengthSamples => sample != null ? sample.lengthSamples : rawLength;
+        /// A wave that is not a bank's sample (an imported MX vs ATV Untamed engine recording): the MPEG stream's file, read when the wave is
+        /// first needed, its format, its length in samples and its cache file name (codec "mpeg").
+        public string rawFile, rawCache; public int rawRate, rawChannels, rawLength;
         byte[] _mp3;
         /// The clean MPEG stream of an "mpeg" sample (FMOD padding stripped).
         public byte[] Mp3()
         {
-            if (_mp3 == null) _mp3 = ReflexFmod.CleanMpeg(bank.Raw(sample), out _, out _, out _, out _);
+            if (_mp3 == null) _mp3 = rawFile != null ? File.ReadAllBytes(rawFile) : ReflexFmod.CleanMpeg(bank.Raw(sample), out _, out _, out _, out _);
             return _mp3;
         }
         /// Interleaved PCM16 of a "pcm" / "ima_adpcm" sample.
@@ -53,7 +59,7 @@ namespace Reflex.Port.Content
             return codec == "ima_adpcm" ? ReflexFmod.DecodeIma(raw, sample.channels, sample.lengthSamples) : ReflexFmod.DecodePcm(raw, sample.mode);
         }
         /// Stable cache file name for the MP3 stream.
-        public string CacheName => bankId.Substring(0, 12) + "_" + sample.index + ".mp3";
+        public string CacheName => rawCache ?? bankId.Substring(0, 12) + "_" + sample.index + ".mp3";
         public void DropBank() { _mp3 = null; }
     }
 
@@ -244,7 +250,7 @@ namespace Reflex.Port.Content
         }
 
         sealed class Proj { public Fev fev; public string db, package; public Dictionary<string, Rfx.Asset> banks = new Dictionary<string, Rfx.Asset>(StringComparer.Ordinal); }
-        sealed class BankInfo { public Rfx.Asset asset; public ReflexFmod.Fsb fsb; public string id, dir; public Dictionary<int, (string stem, string file, ReflexFmod.Sample s)> samples; public string label; }
+        sealed class BankInfo { public Rfx.Asset asset; public ReflexFmod.Fsb fsb; public string id, dir; public Dictionary<int, (string stem, string file, ReflexFmod.Sample s)> samples; public string label; public string codec; /* null: probed per sample */ }
 
         /// Builds the library of a level ("NAT_Concord", "FR_Alpine"). Reads the level's database, the global audio databases and
         /// their wave banks (headers only are kept; sample data stays in the bank images). Thread-safe w.r.t. the Unity API.
@@ -400,6 +406,112 @@ namespace Reflex.Port.Content
 
         readonly Dictionary<string, ReflexWave> waveByKey = new Dictionary<string, ReflexWave>(StringComparer.Ordinal);
 
+        // ------------------------------------------------------------------------------------------------ an MX vs ATV Alive engine set
+        /// The sync points of the library's waves that have any (wave key -> (sample position, name) in file order): the markers of Alive's
+        /// engine recordings (Run_<list>, Goto_<State>, Halt_<list>) that drive its engine state machine. Empty for Reflex's libraries.
+        public readonly Dictionary<string, List<(int sample, string name)>> syncs = new Dictionary<string, List<(int sample, string name)>>(StringComparer.Ordinal);
+
+        /// The library of one imported Alive engine set (AliveEngineSets; core/plan/ALIVE_ENGINE_SOUNDS.md section 4), from its folder only
+        /// (not the Reflex install): its FEV v0x40 project renamed ALIVE_<PROJECT> (so it never meets a Reflex project; event paths
+        /// "alive_<project>/states/<event>"), every wave bank of the project read from the set's one FSB (PCM16), wave keys
+        /// "alive/<PROJECT>/<sample name>.wav" (codec pcm; "<name>~<index>" for names the FSB cut to the same text), every event on the Engine channel, and the waves' sync points.
+        public static ReflexAudioSet BuildAliveSet(AliveEngineSet s)
+        {
+            if (s == null) throw new ArgumentNullException(nameof(s));
+            var fev = ReflexFmod.ParseFev(File.ReadAllBytes(s.FevPath));
+            if (fev == null) throw new InvalidDataException(s.project + ".fev is not an FMOD FEV1 v0x3a / v0x40 project");
+            var fsb = ReflexFmod.ParseFsb(File.ReadAllBytes(s.FsbPath));
+            fev.name = "ALIVE_" + s.project;
+            var set = new ReflexAudioSet { level = s.id };
+            var p = new Proj { fev = fev, db = AliveEngineSets.FolderName, package = s.project };
+            string dir = "alive/" + s.project;
+            var bi = new BankInfo { fsb = fsb, id = Hex(SHA1.Create().ComputeHash(fsb.blob)), dir = dir, label = s.project, codec = "pcm", samples = new Dictionary<int, (string, string, ReflexFmod.Sample)>() };
+            // FSB names are cut to 29 characters, so two recordings can share a stem (MX_50cc 7 and 8: 50_Accel_Half_Low_Off-Track_2...):
+            // those keys get the sample index ("<stem>~<index>.wav"), so every sample keeps its own wave.
+            var stems = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var x in fsb.samples) stems[x.Stem] = stems.TryGetValue(x.Stem, out int c) ? c + 1 : 1;
+            foreach (var x in fsb.samples)
+                bi.samples[x.index] = (x.Stem, dir + "/" + x.Stem + (stems[x.Stem] > 1 ? "~" + x.index.ToString(System.Globalization.CultureInfo.InvariantCulture) : "") + ".wav", x);
+            var banks = new Dictionary<(Proj, string), BankInfo>();
+            foreach (var wb in fev.waveBanks) banks[(p, wb.name)] = bi;          // one bank per Alive engine project, whatever its FEV name
+
+            var files = new HashSet<string>(StringComparer.Ordinal);
+            var order = new List<string>(); var byKey = new Dictionary<string, OriginalAudio.EventDef>(StringComparer.Ordinal);
+            foreach (var (gpath, ev) in fev.Events())
+            {
+                string key = fev.name + "/" + gpath + "/" + ev.name;
+                var def = BuildEvent(set, p, ev, banks);
+                def.channel = (int)ReflexChannel.Engine; def.maxPlaybacks = (int)ev.maxPlaybacks; def.maxPlaybacksBehavior = (int)ev.maxPlaybacksBehavior; def.priority = (int)ev.priority;
+                if (!byKey.ContainsKey(key)) order.Add(key);
+                byKey[key] = def;
+            }
+            var events = new List<OriginalAudio.EventDef>();
+            foreach (var key in order)
+            {
+                if (key.Substring(key.LastIndexOf('/') + 1).Contains("__")) continue;
+                var def = byKey[key];
+                def.path = key.ToLowerInvariant();
+                events.Add(def);
+                foreach (var d in def.defs) foreach (var f in d.files) if (f.Length > 0) files.Add(f);
+            }
+            var sorted = files.ToList(); sorted.Sort(string.CompareOrdinal);
+            set.library = new OriginalAudio.Library { level = s.id, events = events.ToArray(), files = sorted.ToArray() };
+            set.projects.Add(fev.name);
+            foreach (var f in sorted)
+                if (set.waveByKey.TryGetValue(f, out var w))
+                {
+                    set.waves[f] = w;
+                    if (w.sample.syncs.Count > 0) set.syncs[f] = w.sample.syncs;
+                }
+            return set;
+        }
+
+        // ------------------------------------------------------------------------------------------------ an MX vs ATV Untamed engine set
+        /// The library of one imported Untamed engine set (UntamedEngineSets), from its folder only: one event per Untamed engine state,
+        /// "untamed_<set>/states/<state>" (gear1fast, sustain0, idle ...), on the Engine channel with Reflex's engine range (1 .. 300 ft), one
+        /// layer with one sound: the state's recordings picked at random without a repeat, played once, at the state's level x the set's
+        /// trim x UntamedEngineSet.StateTrim; a fade in and out (the player crossfades every change), the PITCH parameter, and an "End" sync
+        /// point near every recording's end (OriginalWorld/UntamedEngineAudio restarts it or moves on). The recordings stay the disc's MPEG streams (wave keys "untamed/<SET>/<file>", codec mpeg),
+        /// decoded as Reflex's own engine banks are.
+        public static ReflexAudioSet BuildUntamedSet(UntamedEngineSet s)
+        {
+            if (s == null) throw new ArgumentNullException(nameof(s));
+            var set = new ReflexAudioSet { level = s.id };
+            var events = new List<OriginalAudio.EventDef>(); var files = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (string name in UntamedImport.UntamedEngineSounds.States)
+            {
+                if (!s.states.TryGetValue(name, out var st)) continue;
+                var keys = new string[st.files.Length]; var weights = new float[st.files.Length];
+                for (int i = 0; i < keys.Length; i++)
+                {
+                    string key = "untamed/" + s.set + "/" + st.files[i];
+                    keys[i] = key; weights[i] = 100f;
+                    if (!files.Add(key)) continue;
+                    string path = Path.Combine(s.folder, st.files[i]);
+                    string tag; using (var sha = SHA1.Create()) tag = Hex(sha.ComputeHash(Encoding.UTF8.GetBytes(s.set + "/" + st.files[i] + "/" + new FileInfo(path).Length))).Substring(0, 16);
+                    set.waves[key] = new ReflexWave { key = key, codec = "mpeg", rawFile = path, rawCache = "ux_" + tag + ".mp3", rawRate = 44100, rawChannels = 1, rawLength = st.samples[i] };
+                    // the End marker: EndLead before the end (a very short recording: its last third)
+                    int lead = Math.Min((int)(UntamedEngineSet.EndLead * 44100f), st.samples[i] / 3);
+                    set.syncs[key] = new List<(int sample, string name)> { (Math.Max(0, st.samples[i] - lead), UntamedEngineSet.EndMarker) };
+                }
+                // the PITCH parameter: 2^(4 (2 y - 1)) (OriginalAudio's pitch envelope) from PitchLow to PitchHigh
+                float yLow = 0.5f + (float)(Math.Log(UntamedEngineSet.PitchLow, 2.0) / 8.0), yHigh = 0.5f + (float)(Math.Log(UntamedEngineSet.PitchHigh, 2.0) / 8.0);
+                events.Add(new OriginalAudio.EventDef
+                {
+                    path = s.EventOf(name), is3d = true, minDistance = 1f, maxDistance = 300f, volume = Math.Min(1f, st.level * s.trim * UntamedEngineSet.StateTrim(name)),
+                    fadeInMs = UntamedEngineSet.FadeInMs, fadeOutMs = UntamedEngineSet.FadeOutMs,
+                    parameters = new[] { new OriginalAudio.ParamDef { name = UntamedEngineSet.PitchParam, min = 0f, max = 1f } }, channel = (int)ReflexChannel.Engine,
+                    defs = new[] { new OriginalAudio.SoundDef { name = name, mode = "random_no_repeat", volume = 1f, volumeRandMin = 1f, maxSpawned = 1, files = keys, weights = weights } },
+                    layers = new[] { new OriginalAudio.LayerDef { param = -1,
+                        envelopes = new[] { new OriginalAudio.EnvelopeDef { kind = "pitch", param = 0, x = new[] { 0f, 1f }, y = new[] { yLow, yHigh }, shape = new[] { 2, 2 } } },
+                        instances = new[] { new OriginalAudio.InstanceDef { def = 0, start = 0f, length = 1f, gain = 1f, loop = false } } } },
+                });
+            }
+            set.library = new OriginalAudio.Library { level = s.id, events = events.ToArray(), files = files.ToArray() };
+            set.projects.Add(s.Project.ToUpperInvariant());
+            return set;
+        }
+
         static string Hex(byte[] b) { var s = new StringBuilder(); foreach (var x in b) s.Append(x.ToString("x2")); return s.ToString(); }
         static Fev TryFev(Rfx.Install inst, Rfx.Asset a)
         {
@@ -526,7 +638,7 @@ namespace Reflex.Port.Content
             }
             if (s.file == null) return null;
             if (!waveByKey.ContainsKey(s.file))
-                waveByKey[s.file] = new ReflexWave { key = s.file, bank = bi.fsb, sample = s.s, bankId = bi.id, codec = ReflexFmod.CodecOf(s.s, bi.fsb.Head(s.s)) };
+                waveByKey[s.file] = new ReflexWave { key = s.file, bank = bi.fsb, sample = s.s, bankId = bi.id, codec = bi.codec ?? ReflexFmod.CodecOf(s.s, bi.fsb.Head(s.s)) };
             return s.file;
         }
     }

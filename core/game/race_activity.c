@@ -1,6 +1,8 @@
 #include "alive_gate.h"
+#include "practice.h"
 #include "crt_atexit.h"
 #include "waypoint_respawn.h"
+#include "race_stuck_watch.h"   /* PORT ADDITION: the waypoint reset loop (Untamed event courses) */
 /* race_activity.c -- the activities (Activity / MXActivityRace / MXActivityRaceStub / MXActivityFreeRide): the race session object
  * (MXPlayer +0x94). Activity: +0x21c state (0 Pre, 1 Countdown, 2 InProgress, 3 WindDown, 4 Post, 5 Inactive), +0x238 session
  * state, +0x23c kind, +0x268 / +0x26c drivers, +0x290 event manager, +0x294 clock, +0x2d0 standings, +0xff070 laps of the race.
@@ -8,6 +10,7 @@
 #include "highlight_progress.h"
 #include "race.h"
 #include "../src/fmt_modtrack.h"
+#include "map_scale.h"
 #include "crt.h"
 #include "../src/rx_os.h"
 #include "build_activity.h"
@@ -1067,6 +1070,10 @@ RX_FUNCTION(0x0055eb00, rx_scenario_done)
  * is in mode 1 / 2 with a screen (+0x18c) whose state (+0xc, or +0x10 when 2) is 1. */
 uint32_t rx_activity_can_start(rx_addr act) {
     if (U32(act, 0xfe8) != 0 || U32(act, 0x238) == 2 || U32(0, 0xae1b90) != 0) return 0;
+    /* PORT ADDITION (PRACTICE, practice.h): no intro, as the original's own Practice (session state 2) above: the race stub's Pre
+     * never starts the intro scenario and Pre goes on to the Countdown as soon as the session's timer event has come (a waypoint
+     * practice and the weekend's PRACTICE stage too: rx_practice_quick_start) */
+    if (rx_practice_quick_start(act)) return 0;
     if (U32(act, 0x23c) == 5) {
         if (rx_session_is_networked(U32(stats_root(), 0x10)) != 0) return 0;     /* 00402540 */
     }
@@ -1092,6 +1099,37 @@ RX_FUNCTION(0x0055e710, rx_activity_can_start)
 void rx_race_countdown(rx_addr act, float dt) {
     const rx_addr board = U32(act, 0x2cc);
     RACE_FRAME_PLAIN(F, 0, 1);   /* push edi (and push esi on the board path) */
+    /* PORT ADDITION (PRACTICE, practice.h): no start board and no countdown: the gate started down (world_dropgate.c), the rider is
+     * free to go. The activity's own Countdown (Activity::vf26, its front-end branch included) with nothing left to wait for or count:
+     * no intro end (+0x2a8 0), the count +0x2a0 and clock +0x29c 0, so this frame posts "Countdown Step" 0 and enters InProgress. The
+     * board (only the intro ever walks it on, job 2 / 3) stays hidden as its idle state 0 keeps it; the step-0 cues and DROP_GATE are
+     * not played (activity_cues.c). */
+    if (rx_practice_start_applies(act)) {
+        if (board != 0) { SU8(board, 0xa2, 0); SU32(board, 0x70, 0); }
+        SF32(act, 0x2a8, 0.0f); SU32(act, 0x2a0, 0); SF32(act, 0x29c, 0.0f);
+        RACE_CORE_CALL(1, rx_activity_countdown(act, dt));
+        RACE_FRAME_END(F);
+        return;
+    }
+#ifndef RX_ORACLE
+    /* PORT ADDITION (an imported level's Reflex start gate kit, fmt_modtrack.h): Reflex's race intro scenario walks the start board
+     * through its states (shown at B: move state 3 on the intro's step 6; walking off with the hold timer running: 4 as the intro
+     * ends). An imported level has no intro scenario, so the board would wait at B for ever (job state 2) and the race never start.
+     * Here the Countdown does the same two steps: the board is shown for 3 s, then walks off from where it stands (the setup of
+     * state 4 starts half way between A and B: B is mirrored about the girl for that one call). The start itself stays the board's. */
+    if (board != 0 && fmt_modtrack_kit()) {
+        static float kit_show;
+        const uint32_t job = U32(board, 0x480);
+        if (job == 2 && U32(board, 0x484) == 5) { SU32(board, 0x484, 3); kit_show = 0.0f; }
+        else if (job == 3 && U32(board, 0x484) == 5 && (kit_show += dt) >= 3.0f) {
+            float b[3];
+            for (uint32_t k = 0; k < 3; k++) { b[k] = F32(board, 0x4d0 + 4 * k); SF32(board, 0x4d0 + 4 * k, 2.0f * b[k] - F32(board, 0x4c0 + 4 * k)); }
+            SU32(board, 0x484, 4);
+            RACE_CORE_CALL(0, rx_board_setup(board));
+            for (uint32_t k = 0; k < 3; k++) SF32(board, 0x4d0 + 4 * k, b[k]);
+        }
+    }
+#endif
     if (board != 0) {
         race_static_dcf304();
         const rx_addr g = U32(0, 0xda6cb0);
@@ -1313,7 +1351,12 @@ RX_FUNCTION(0x00502870, rx_name_map_lower_bound)
  * the vehicle's class (node +0x68 + 4 * (class * 4 + kind) bit 1), through the following sections, never onto the start node
  * (track +0x9c: the next one); the driver's node / section (+0x14 / +0x18 / +0x1c) follow. The position is the node's centre
  * moved across the track (towards the side +0x10 or +0x20 the rider is on, by half the node's width), the direction the node's
- * (+0x50). Frame: and esp, -16; sub 0x44; 3 pushes (the vehicle position at +0x10). */
+ * (+0x50). Frame: and esp, -16; sub 0x44; 3 pushes (the vehicle position at +0x10).
+ * PORT ADDITION (MODS/TRACKS, rx_ms_custom_track): on a custom track the walk goes BACK to the last node of the section that is not
+ * flagged (never onto or past the start node; none: the original's forward walk), and the driver's last position (+0x80, which only
+ * ever moves forward) follows the rider back. An imported track can flag long runs (MX vs ATV Untamed's EnduroCross arenas: every node
+ * whose respawn spots hold a rock, log or tyre, up to 380 ft in a row at Fairview), and the forward walk then put a reset rider - his
+ * own reset key, a crash, a reset zone painted over a track cut - that far ahead, skipping the stretch. The stock tracks never run it. */
 uint32_t rx_race_stub_respawn_point(rx_addr act, rx_addr player, rx_addr pos, rx_addr dir) {
     RACE_FRAME_EBP(F, 16, 0x44, 3);
     uint32_t idx;
@@ -1322,8 +1365,14 @@ uint32_t rx_race_stub_respawn_point(rx_addr act, rx_addr player, rx_addr pos, rx
     rx_addr node = U32(d, 0x90);
     if (node == 0) { RACE_FRAME_END(F); return 0; }
     rx_addr sec = U32(d, 0x14);
+    int walked_back = 0;
 #define RACE_NODE_CLASS(n) ((U8((n), 0x68 + 4 * (U32(U32(U32(d, 0x74), 0x1ac), 0x198) + 4 * U32(U32(U32(d, 0x74), 0x1ac), 0x194))) & 2) != 0)
-    if (RACE_NODE_CLASS(node)) {
+    if (RACE_NODE_CLASS(node) && rx_ms_custom_track()) {
+        const rx_addr start = U32(U32(d, 0x10), 0x9c);
+        for (rx_addr n = U32(node, 0x60); n != 0 && n != start; n = U32(n, 0x60))
+            if (!RACE_NODE_CLASS(n) && U32(n, 0x60) != 0) { node = n; walked_back = 1; break; }   /* (not a section's first node) */
+    }
+    if (!walked_back && RACE_NODE_CLASS(node)) {
         const rx_addr start = U32(U32(d, 0x10), 0x9c);
         rx_addr n = node;
         for (;;) {
@@ -1380,6 +1429,13 @@ uint32_t rx_race_stub_respawn_point(rx_addr act, rx_addr player, rx_addr pos, rx
     SF32(pos, 4, ey * m + by);
     SF32(pos, 8, ez * m + bz);
     SU32(dir, 0, U32(p, 0x50)); SU32(dir, 4, U32(p, 0x54)); SU32(dir, 8, U32(p, 0x58));
+    /* PORT ADDITION (MODS/TRACKS): never onto reset terrain (layer 0 material 7, Player_CheckResetTerrain's): a spot moved across the
+     * track that lands in a reset zone painted beside the race line (an imported track's cut, UxResetZones) would reset the rider again
+     * every frame; he restarts on the node's centre instead */
+    if (rx_ms_custom_track() && m != 0.0f && material_at(view_terrain(), pos) == 7) { SF32(pos, 0, bx); SF32(pos, 4, by); SF32(pos, 8, bz); }
+    /* PORT ADDITION (above): walked back, the last position is the respawn spot (else the distance to the line, rx_driver_distance_to_line,
+     * kept counting the stretch skipped until he rode past it again) */
+    if (walked_back) { SU32(d, 0x80, U32(pos, 0)); SU32(d, 0x84, U32(pos, 4)); SU32(d, 0x88, U32(pos, 8)); }
     RACE_FRAME_END(F);
     return 1;
 }
@@ -2045,6 +2101,8 @@ static void player_respawn(rx_addr p, uint32_t state) {
 #ifndef RX_ORACLE
         if (race_vfn(act, 19) == 0x00579c70) {
             RACE_CORE_CALL(4, ok = rx_waypoint_respawn_point(act, p, F + 0x40, F + 0x20, F + 0x30));
+            /* PORT ADDITION (race_stuck_watch.c, WAYPOINT RESET LOOP): only with the track's "-racewatch" marker (Untamed event courses) */
+            if (ok == 0 && rx_rsw_on()) ok = rx_rsw_waypoint_respawn(act, p, F + 0x40, F + 0x20, F + 0x30);
         } else
 #endif
         { ok = race_thiscall(race_vfn(act, 19), act, 4, p, F + 0x40, F + 0x20, F + 0x30); }
@@ -2067,6 +2125,7 @@ static void player_respawn(rx_addr p, uint32_t state) {
             SF32(F, 0x28, 1.0f - yy_xx);
         }
         RACE_CORE_CALL(1, rx_player_reset_to(p, F + 0x40, F + 0x20));
+        if (rx_rsw_on()) rx_rsw_waypoint_after(p);   /* PORT ADDITION (race_stuck_watch.c): only with the "-racewatch" marker */
         SU32(p, 0x1170, state);
     }
     RACE_FRAME_END(F);

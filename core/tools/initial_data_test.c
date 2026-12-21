@@ -4,6 +4,7 @@
  * /tmp/rx_initial_data_test <MXReflex.exe> <msvcr90.dll> <msvcp90.dll>
  */
 #define _DARWIN_C_SOURCE 1
+#define RX_NO_STOP_GUARD 1   /* no rx_mem.c here: abort() stays the C library's */
 #include "rx_image.h"
 #include "rx_mem.h"
 #include <stdio.h>

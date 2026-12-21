@@ -45,6 +45,7 @@ namespace Reflex.Port.Options
             hud.AddToClassList("mxa-pause-row"); hud.name = "pause-hud-style";
             var opt = OptUi.Button("OPTIONS", "mxa-main-button", OpenOptions, panel);
             opt.name = "pause-options";
+            OptUi.Button("REPORT A BUG", "mxa-main-button", () => ReflexOptions.OpenReport(), panel).name = "pause-report";
             if (Reflex.Port.Replay.ReflexReplay.Offered(rt))   // REPLAY / PHOTO MODE (w-replayphoto)
             {
                 OptUi.Button("REPLAY", "mxa-main-button", () => Reflex.Port.Replay.ReflexReplay.Of(rt)?.Open(Reflex.Port.Replay.ReflexReplay.View.Replay, Reflex.Port.Replay.ReflexReplay.Origin.Pause), panel).name = "pause-replay";
@@ -62,7 +63,7 @@ namespace Reflex.Port.Options
             return false;
         }
 
-        public void OpenOptions() { ReflexOptions.Open(0); }
+        public void OpenOptions() { ReflexOptions.OpenRemembered(); }
 
         void LateUpdate()
         {

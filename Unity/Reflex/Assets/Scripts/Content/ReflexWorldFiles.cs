@@ -100,6 +100,7 @@ namespace Reflex.Port.Content
         {
             ev = e; level = e.location; this.opponents = Math.Max(0, Math.Min(Reflex.Port.RxCore.RxRiderCap.MaxOpponents, opponents));
             this.aiSkill = this.opponents > 0 ? aiSkill : 0;
+            if (e.spec.type == "WaypointRace" && laps > 1 && laps < 99) laps = 1;   // (a waypoint race is point to point: 1 lap, OpenSetup.OneLap)
             this.laps = (e.spec.durationType == "Laps" || e.spec.durationType == "Minutes") && laps > 0 && laps != e.spec.duration ? laps : 0;
             name = e.key.Replace('/', '_') + (this.opponents > 0 ? "_ai" + this.opponents + (this.aiSkill != AiSkillNormal ? "_s" + this.aiSkill : "") : "")
                  + (this.laps > 0 ? "_l" + this.laps : "");

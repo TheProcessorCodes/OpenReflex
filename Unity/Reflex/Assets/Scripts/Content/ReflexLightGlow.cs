@@ -14,6 +14,8 @@
 //    matrix's row lengths, the entity's translation) and calls Model_RenderInstance. Recorded NAT_Stillwater frame 569: the sun is
 //    the last draw into the HDR scene target (after the alpha-blended scenery), SRCALPHA / INVSRCALPHA, ZWRITE on, ZFUNC LESSEQUAL,
 //    CULL NONE; gWorld = (right, up, forward) x 2 + entity position exactly.
+//  - imported MX vs ATV Untamed lamps (Content/UntamedImport, --lamp-glow untamed): a Template_LightGlow material with the Parameter
+//    usr_ux_light draws Untamed's light beam / bulb program (the shader's program 9; Configure).
 // Not drawn by the PC build (N/A, evidence in fx.md): VolumeFogEntity (its render event XenonVolumeFogRenderEvent::vf0 007473d0 only
 // resets its queue; nothing else reads the queue object 0xa946a4), LensFlareEntity / LightFlareEntity (their render events' only
 // virtual is the empty 007e3be0), and OverlayLightRSData = OverlayColorEntity, whose colours (scene +0x6a0..+0x6d4) feed only the
@@ -30,6 +32,13 @@ namespace Reflex.Port.Content
     {
         public const string ShaderName = "Reflex/Original Light Glow";
         public const int ProgramSun = 8;
+        /// An imported MX vs ATV Untamed lamp (Content/UntamedImport UxMaterials.LampGlow, --lamp-glow untamed: Crawley Creek's floodlights): a
+        /// Template_LightGlow material carrying the Parameter UntamedLightParam = (r, g, b, mode) is drawn with program 9 instead of 0 (see the
+        /// shader's header): mode 1 the light beams (VictoryStandLight: the texture at the view-angle gradient x the colour, the vertex alpha),
+        /// 0 the emissive bulbs (the texture x the colour).
+        public const int ProgramUntamedLight = 9;
+        public const string UntamedLightParam = "usr_ux_light";
+        static readonly int UxLightId = Shader.PropertyToID("_UxLight");
 
         /// Pixel program (shader asset name) -> the port's program index (Shaders/ReflexLightGlow.shader header). Every copy of a
         /// name in the install's databases has the same instructions (checked: Template_LightGlow 2 builds, HDRSafeTransFog 2,
@@ -65,6 +74,11 @@ namespace Reflex.Port.Content
         {
             m.shader = shader;
             m.shaderKeywords = Array.Empty<string>();
+            if (program == 0 && lm.parameters.TryGetValue(UntamedLightParam, out var ux) && ux != null && ux.Length >= 4)
+            {
+                program = ProgramUntamedLight;
+                m.SetVector(UxLightId, new Vector4(ux[0], ux[1], ux[2], ux[3]));
+            }
             m.SetFloat("_Program", program);
             for (int i = 0; i < TexIds.Length; i++)
             {

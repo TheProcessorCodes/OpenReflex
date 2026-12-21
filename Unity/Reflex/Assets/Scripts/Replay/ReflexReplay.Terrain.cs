@@ -29,8 +29,20 @@ namespace Reflex.Port.Replay
         public int Capacity => data.Length;
         public long Bytes => data.Length * 2L;
         public long Written => written;
-        public void Reset(int words) { if (data.Length != words) data = words > 0 ? new ushort[words] : Array.Empty<ushort>(); written = 0; }
-        public void Clear() => written = 0;
+        public void Reset(int words) { epoch++; if (data.Length != words) data = words > 0 ? new ushort[words] : Array.Empty<ushort>(); written = 0; }
+        public void Clear() { epoch++; written = 0; }
+        /// Counts the times the ring started over (a reader on another thread: what it copied is whole when this did not change, CopyOut).
+        public int Epoch => epoch;
+        volatile int epoch;
+        /// Copies count words from at into dst (any thread; issue #52's save). false: they were written over or the ring started over
+        /// meanwhile (was: Epoch as the caller read it on the main thread).
+        public bool CopyOut(long at, int count, ushort[] dst, int was)
+        {
+            var d = data;
+            if (d.Length == 0 || count < 0 || dst.Length < count || epoch != was || at < 0 || at + count > written || at < written - d.Length) return false;
+            for (int i = 0; i < count; i++) dst[i] = d[(int)((at + i) % d.Length)];
+            return epoch == was && d == data && at >= written - d.Length;
+        }
         public void Put(ushort w) { if (data.Length == 0) return; data[(int)(written % data.Length)] = w; written++; }
         public ushort this[long at] => data[(int)(at % data.Length)];
         public void Set(long at, ushort w) { if (data.Length > 0 && at >= written - data.Length && at < written) data[(int)(at % data.Length)] = w; }

@@ -48,6 +48,7 @@ int rx_session_terrain_reset(struct rx_session* s) {
     const rx_addr t = active_terrain();
     if (!t || !U32(t, 0x240)) { snprintf(s->error, sizeof s->error, "track reset: no deformable terrain"); return 2; }
     SU32(t, 0x44b8, 1);
+    free(s->wear_grid); s->wear_grid = NULL; s->wear_samples = 0; s->wear_state = 0; s->wear_terrain = 0;   /* TRACK WEAR: RESET TRACK is the untouched track */
     terrain_dirty_invalidate(&s->terrain_cache);
     return 0;
 }

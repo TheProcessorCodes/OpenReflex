@@ -107,7 +107,7 @@ public sealed class ArcadeReplayFlowProbe : MonoBehaviour
         }
         if (!filtered)
         {
-            var filter = Find("ou-filter-national");
+            var filter = Find("ou-filter-reflex");
             if (filter == null) { if (now - browserOpenedAt > 120) throw new TimeoutException("The event browser has no National filter. " + VisibleActions()); return; }
             if (Submit(filter, now)) { filtered = true; Debug.Log(Tag + "USER filter National"); }
             return;

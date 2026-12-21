@@ -1,0 +1,65 @@
+// MX vs ATV Unleashed rider gear: the texture enhancer's network on the GPU (UnGearEnhanceGpu.cs drives it; the CPU twin and the
+// method are in UnGearEnhanceCore.cs). SRVGGNetCompact: 3x3 convolutions with PReLU, then a pixel shuffle plus the nearest-upsampled
+// input. Feature maps are planes (channel-major, rows top first) of _Pw x _Ph floats; zero padding at the tile's edge, as PyTorch.
+#pragma kernel Conv
+#pragma kernel Shuffle
+
+StructuredBuffer<float> _In;
+StructuredBuffer<float> _Rgb;
+StructuredBuffer<float4> _W;     // per layer: weights [in][tap][out / 4], then biases [out / 4], then PReLU slopes [out / 4]
+RWStructuredBuffer<float> _Out;
+
+int _Cin, _Cout, _Pw, _Ph, _WOff, _BOff, _AOff, _Act;
+int _Halo, _Scale, _Ow, _Oh;
+
+// One thread: one pixel, 16 output channels (z picks which 16).
+[numthreads(8, 8, 1)]
+void Conv(uint3 id : SV_DispatchThreadID)
+{
+    int x = (int)id.x, y = (int)id.y;
+    if (x >= _Pw || y >= _Ph) return;
+    int c4 = _Cout >> 2, g = (int)id.z * 4, plane = _Pw * _Ph;
+    float4 a0 = _W[_BOff + g], a1 = _W[_BOff + g + 1], a2 = _W[_BOff + g + 2], a3 = _W[_BOff + g + 3];
+    int idx[9]; float msk[9];
+    [unroll] for (int t = 0; t < 9; t++)
+    {
+        int yy = y + t / 3 - 1, xx = x + t % 3 - 1;
+        bool inside = yy >= 0 && yy < _Ph && xx >= 0 && xx < _Pw;
+        idx[t] = clamp(yy, 0, _Ph - 1) * _Pw + clamp(xx, 0, _Pw - 1);
+        msk[t] = inside ? 1.0 : 0.0;
+    }
+    for (int ic = 0; ic < _Cin; ic++)
+    {
+        int ib = ic * plane, wb = _WOff + ic * 9 * c4 + g;
+        [unroll] for (int t2 = 0; t2 < 9; t2++)
+        {
+            float v = _In[ib + idx[t2]] * msk[t2];
+            int wi = wb + t2 * c4;
+            a0 += v * _W[wi]; a1 += v * _W[wi + 1]; a2 += v * _W[wi + 2]; a3 += v * _W[wi + 3];
+        }
+    }
+    if (_Act != 0)
+    {
+        a0 = max(a0, 0) + min(a0, 0) * _W[_AOff + g];
+        a1 = max(a1, 0) + min(a1, 0) * _W[_AOff + g + 1];
+        a2 = max(a2, 0) + min(a2, 0) * _W[_AOff + g + 2];
+        a3 = max(a3, 0) + min(a3, 0) * _W[_AOff + g + 3];
+    }
+    int o = g * 4 * plane + y * _Pw + x;
+    _Out[o] = a0.x; _Out[o + plane] = a0.y; _Out[o + 2 * plane] = a0.z; _Out[o + 3 * plane] = a0.w; o += 4 * plane;
+    _Out[o] = a1.x; _Out[o + plane] = a1.y; _Out[o + 2 * plane] = a1.z; _Out[o + 3 * plane] = a1.w; o += 4 * plane;
+    _Out[o] = a2.x; _Out[o + plane] = a2.y; _Out[o + 2 * plane] = a2.z; _Out[o + 3 * plane] = a2.w; o += 4 * plane;
+    _Out[o] = a3.x; _Out[o + plane] = a3.y; _Out[o + 2 * plane] = a3.z; _Out[o + 3 * plane] = a3.w;
+}
+
+// Pixel shuffle of the last layer (3 * scale^2 planes) plus the nearest-upsampled input, for the tile's interior only (no halo).
+[numthreads(8, 8, 1)]
+void Shuffle(uint3 id : SV_DispatchThreadID)
+{
+    int X = (int)id.x, Y = (int)id.y;
+    if (X >= _Ow || Y >= _Oh) return;
+    int lx = X / _Scale + _Halo, ly = Y / _Scale + _Halo, dx = X % _Scale, dy = Y % _Scale;
+    int plane = _Pw * _Ph, p = ly * _Pw + lx, ss = _Scale * _Scale, op = _Ow * _Oh;
+    [unroll] for (int c = 0; c < 3; c++)
+        _Out[c * op + Y * _Ow + X] = _In[(c * ss + dy * _Scale + dx) * plane + p] + _Rgb[c * plane + p];
+}

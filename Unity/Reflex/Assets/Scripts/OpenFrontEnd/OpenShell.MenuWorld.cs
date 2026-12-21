@@ -56,6 +56,23 @@ namespace Reflex.Port.OpenFrontEnd
             if (_world) _world.Changed += () => { if (this) _worldScreenDirty = true; };
         }
 
+        /// LOADING COMPOUND (OPTIONS > OPEN REFLEX; OpenMenuWorld's UNTAMED) no longer says what the world was made for: on the way back to the
+        /// hub (the options pages closed over it: OpenShell.ShowOptions, or the hub shown again) the world is made again with the other compound
+        /// and the launch intro plays again, as on a fresh start. Not during the intro, an event's load (the arena's card),
+        /// or while the world still loads (the next return to the hub does it).
+        bool WorldFollowSetting()
+        {
+            if (!_world || _world.Status == OpenMenuWorld.State.Loading || _world.MadeForUntamed == Options.ReflexSettings.LoadingCompoundUntamed) return false;
+            if (Current != Screen.Main && Current != Screen.Play || _arena != null || _intro != IntroPhase.None) return false;
+            Debug.Log("[MenuWorld] LOADING COMPOUND is " + (Options.ReflexSettings.LoadingCompoundUntamed ? "UNTAMED" : "REFLEX") + " now: the menu world is made again");
+            WorldStop();
+            _heroWalked = false; _worldRestart = true;   // (made next frame, once the old world is gone: OpenMenuWorld.Ensure keeps a live Instance)
+            return true;
+        }
+        bool _worldRestart;
+        /// The options pages closed (they are an overlay, no screen change): the world is looked at again if LOADING COMPOUND changed.
+        void WorldOptionsClosed() { if (_world && _world.MadeForUntamed != Options.ReflexSettings.LoadingCompoundUntamed) _worldScreenDirty = true; }
+
         void WorldStop()
         {
             _portrait?.Destroy(); _portrait = null;
@@ -68,6 +85,12 @@ namespace Reflex.Port.OpenFrontEnd
         void WorldUpdate()
         {
             if (_worldDim == null) return;
+            if (_worldRestart && !OpenMenuWorld.Instance)
+            {   // (a new compound plays the launch intro again from the start: the logo hold, the walk-in, the reveal; the owner's call, 2026-12-08)
+                _worldRestart = false; WorldStart();
+                s_introPlayed = false; IntroBegin();
+                _worldScreenDirty = true;
+            }
             IntroUpdate();
             bool ready = MenuWorld != null;
             float target = ready || _intro != IntroPhase.None ? 0f : 1f;   // (the intro shows no picture: black, then the world)
@@ -83,6 +106,7 @@ namespace Reflex.Port.OpenFrontEnd
         /// The screen's use of the world: the hub's composition, the garage's (its own stages), a dimmed backdrop elsewhere.
         void WorldScreen()
         {
+            if (WorldFollowSetting()) { _worldDim.style.display = DisplayStyle.None; _worldScreenDirty = false; return; }
             var w = MenuWorld;
             if (w == null) { _worldDim.style.display = DisplayStyle.None; _worldScreenDirty = false; return; }
             bool hub = Current == Screen.Main || Current == Screen.Play, garage = Current == Screen.Garage;
@@ -159,7 +183,7 @@ namespace Reflex.Port.OpenFrontEnd
                             Debug.Log("[MenuWorldProbe] no vehicle of the class " + forced + "; the classes: " + string.Join(", ", OpenGarageData.Vehicles().Select(x => OpenGarageData.TypeName(x.type)).Distinct()));
                         }
                         return (model >= 0 ? OpenGarageData.BikeOfModel(model) : null, OpenGarageData.RiderWithGear(gear),
-                                "own:" + model + ":" + string.Join(",", gear) + ":" + string.Join(",", OpenGarageData.EquippedPartIds(vehicle)) + ":m" + BikeMods.Version);
+                                "own:" + model + ":" + string.Join(",", gear) + ":" + string.Join(",", OpenGarageData.EquippedPartIds(vehicle)) + ":m" + BikeMods.Version + ":r" + RimColors.Version);
                     }
                 }
                 catch (Exception e) { Debug.LogWarning("[MenuWorld] the equipped setup: " + e.Message); }
@@ -175,6 +199,11 @@ namespace Reflex.Port.OpenFrontEnd
         // (from the garage, the options, an event) show the menu at once. The world failing: the picture and the menu at once.
         enum IntroPhase { None, Hold, Fade, Playing, Reveal }
         static bool s_introPlayed;
+        /// Each Play session in the editor plays the intro again (the project enters Play mode without a domain reload, so statics survive).
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetIntroPlayed() => s_introPlayed = false;
+        /// The launch intro is still to play (the menu world's arrival shot waits for its walk-in).
+        public static bool IntroAhead => !SkipIntro && (!s_introPlayed || (Instance && Instance._intro == IntroPhase.Hold));   // (the world is often built during the hold)
         /// Tests: no intro (the hub takes input at once).
         public static bool SkipIntro;
         IntroPhase _intro;
@@ -304,6 +333,7 @@ namespace Reflex.Port.OpenFrontEnd
 
         void IntroEnd(bool revealed)
         {
+            if (_world) _world.ArrivalSettle();   // (a skip before the walk: the final shot; a pan under way finishes)
             _introOverlay?.RemoveFromHierarchy(); _introOverlay = null; _introBar = null;
             if (!revealed) IntroChrome(true);
             _intro = IntroPhase.None;

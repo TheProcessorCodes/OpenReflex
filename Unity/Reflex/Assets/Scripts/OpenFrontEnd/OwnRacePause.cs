@@ -36,6 +36,7 @@ namespace Reflex.Port.OpenFrontEnd
         float waitStarted;
         int openedFrame = -1, closedFrame = -1;
         string page;
+        string lastMainFocus = "pause-resume";
         bool holdHover; Vector2 hoverOrigin;
         readonly List<string> rowNames = new List<string>();
                 public bool Active => waiting || open;
@@ -48,7 +49,7 @@ namespace Reflex.Port.OpenFrontEnd
         public OwnPauseSpec Spec => spec;
         public bool OwnsInput => Active || CanOpen || closedFrame == Time.frameCount;
         public bool CanOpen => runtime && runtime.Running && runtime.SimDriver?.Mode == ReflexSimMode.Open
-            && !runtime.paused && !runtime.OwnResultsPresentation && !OriginalPostRace.Active && !ReflexGarage.TestDrive.Active
+            && (!runtime.paused || Reflex.Port.OriginalWorld.OriginalNoclip.Active) && !runtime.OwnResultsPresentation && !OriginalPostRace.Active && !ReflexGarage.TestDrive.Active
             && !(runtime.pauseMenu && runtime.pauseMenu.IsOpen)
             && !(runtime.TryGetComponent<OriginalCareerRace>(out var career) && career.RulesOpen)
             && !(runtime.EventIdentity?.StartsWith("Tutorial/", StringComparison.Ordinal) ?? false)
@@ -112,7 +113,7 @@ namespace Reflex.Port.OpenFrontEnd
                 {
                     if (!Supports(runtime.EventUi)) { Close(); return; }
                     waiting = false; open = true; openedFrame = Time.frameCount;
-                    try { Build(); ShowMain(); } catch (Exception e) { Debug.LogException(e); Close(); }
+                    try { Build(); ShowMain(lastMainFocus); } catch (Exception e) { Debug.LogException(e); Close(); }
                 }
                 else if (Time.unscaledTime - waitStarted > 2f) Close();
                 return;
@@ -133,6 +134,7 @@ namespace Reflex.Port.OpenFrontEnd
             if (openedFrame == Time.frameCount) return;
             if (ResumePressed()) { Close(); return; }
             if (Keyboard.current?.f4Key.wasPressedThisFrame == true) { ShowOptions(); return; }
+            RememberMainFocus();
             nav.Update(input);
         }
 
@@ -141,6 +143,17 @@ namespace Reflex.Port.OpenFrontEnd
             if (Active || !CanOpen || ReflexOptions.IsOpen || ReflexOptions.ClosedFrame == Time.frameCount) return;
             runtime.GetComponent<OriginalOnboardAdjust>()?.End();
             pausedBefore = runtime.paused; audioBefore = AudioListener.pause;
+            OuMenuInput.HoldUntilReleased();   // the left stick still held from riding (leaning back) must not walk the focus down the rows
+            if (Reflex.Port.OriginalWorld.OriginalNoclip.Active)
+            {   // noclip: no frame settle; keep the flying camera on screen
+                waiting = false;
+                open = true; openedFrame = Time.frameCount;
+                runtime.paused = true; runtime.ClearMenuInput();
+                AudioListener.pause = true;
+                Reflex.Port.Platform.ReflexCursor.Want(this, true);
+                try { Build(); ShowMain(lastMainFocus); } catch (Exception e) { Debug.LogException(e); Close(); }
+                return;
+            }
             waiting = true; waitStarted = Time.unscaledTime;
             runtime.paused = true; runtime.ClearMenuInput();
             AudioListener.pause = true;
@@ -170,8 +183,8 @@ namespace Reflex.Port.OpenFrontEnd
             page = name; holdHover = true; hoverOrigin = Mouse.current?.position.ReadValue() ?? Vector2.zero; body.Clear(); overlay.Clear(); overlay.pickingMode = PickingMode.Ignore; overlay.RemoveFromClassList("ou-in");
             root.RemoveFromClassList("ou-pause-hidden");
             input?.Dispose(); input = new OuMenuInput();
-            nav.OnAlt = null;
-            if (name == "main" || name == "tricks" || name == "vehicles" || name == "tuning") OuTheme.Header(body, title, caption);
+            nav.OnAlt = null; nav.OnFind = null;
+            if (name == "main" || name == "tricks" || name == "vehicles" || name == "tuning" || name == "soundtrack") OuTheme.Header(body, title, caption);
             OuUi.Hints(hints, (OuUi.KeySubmit, name == "tuning" ? "CHANGE" : "SELECT"), (OuUi.KeyCancel, name == "main" ? "RESUME" : "BACK"));
             openedFrame = Time.frameCount;
         }
@@ -214,15 +227,28 @@ namespace Reflex.Port.OpenFrontEnd
             if (Reflex.Port.Replay.ReflexReplay.Offered(runtime)) { Row(menu, "REPLAY", "pause-replay", () => OpenViewer(false)); Row(menu, "PHOTO MODE", "pause-photo", () => OpenViewer(true)); }
             if (spec.vehicleTuning) Row(menu, "VEHICLE TUNING", "pause-tuning", ShowTuning);
             if (spec.vehicleList) Row(menu, "VEHICLE LIST", "pause-vehicles", () => { prosShown = false; ShowVehicles(); });
+            if (Music()) Row(menu, "SOUNDTRACK", "pause-soundtrack", () => ShowSoundtrack());   // skip the song, or pick one to play now
             Row(menu, "TRICK LIBRARY", "pause-tricks", ShowTricks);
             if (PhysicsStudioOverlay.Available) Row(menu, "PHYSICS STUDIO", "pause-physics", ShowPhysicsStudio);   // PHYSICS STUDIO (w-physstudio2): the live editor
             Row(menu, "OPTIONS", "pause-options", ShowOptions);
+            Row(menu, "REPORT A BUG", "pause-report", ShowReport);   // CREATE REPORT (OPTIONS > SYSTEM > SUPPORT), one press away
             if (spec.retireLabel != null) Row(menu, spec.retireLabel, "pause-retire", ConfirmRetire);   // RESTORED CONTENT: a championship stage (ChampWeekendFlow)
             Row(menu, spec.quitLabel, "pause-quit", () => Confirm(false));
+            // Track the main page's actual focused item, including mouse hover. Focus changes on nested pages
+            // must not replace this value, since reopening the pause always returns to the main page.
+            menu.RegisterCallback<FocusInEvent>(e =>
+            {
+                if (e.target is VisualElement focused && focused.userData is OuNavItem && !string.IsNullOrEmpty(focused.name))
+                {
+                    lastMainFocus = focused.name;
+                    // Keep the navigation fallback current so a temporary focus loss cannot jump back to RESUME.
+                    nav.DefaultItem = () => focused;
+                }
+            }, TrickleDown.TrickleDown);
             OuMotion.Enter(side, 0.04f, 0.02f, true);
             if (spec.map) BuildMap(content);
             else if (!string.IsNullOrEmpty(spec.challengeTitle)) BuildChallenge(content);
-            Focus(menu.Q<VisualElement>(focusName) ?? resume);
+            Focus(menu.Q<VisualElement>(focusName) ?? content.Q<VisualElement>(focusName) ?? resume);
         }
         /// The scrolling column of a pause page's rows (returns the content the rows go into): it takes the height the tiles leave, so the page's rows can
         /// never run under the footer, and the navigation (OuNav.Follow) scrolls to the focused row. Shared with the test ride's pause.
@@ -295,9 +321,10 @@ namespace Reflex.Port.OpenFrontEnd
 
         bool Back()
         {
+            if (page == "tuning" && tuneSlots != null && Time.frameCount - tuneSlots.EndedFrame <= 1) return true;   // (the Esc that dropped a tune's name)
             if (page == "main") Close();
             else if (page == "vehicle-confirm") ShowVehicles(pendingChoice?.key);
-            else ShowMain(page == "tricks" ? "pause-tricks" : page == "restart" ? "pause-restart" : page == "retire" ? "pause-retire" : page == "vehicles" ? "pause-vehicles" : page == "tuning" ? "pause-tuning" : "pause-quit");
+            else ShowMain(page == "tricks" ? "pause-tricks" : page == "restart" ? "pause-restart" : page == "retire" ? "pause-retire" : page == "vehicles" ? "pause-vehicles" : page == "tuning" ? "pause-tuning" : page == "soundtrack" ? "pause-soundtrack" : "pause-quit");
             return true;
         }
 
@@ -363,7 +390,15 @@ namespace Reflex.Port.OpenFrontEnd
         {
             if (!open || ReflexOptions.IsOpen) return;
             root.AddToClassList("ou-pause-hidden"); input?.Dispose(); input = null;
-            ReflexOptions.Open(ReflexOptions.CameraHud, () => { if (open && !closing) ShowMain("pause-options"); });
+            ReflexOptions.OpenRemembered(() => { if (open && !closing) ShowMain("pause-options"); });
+        }
+
+        // REPORT A BUG: the options pages at SYSTEM > SUPPORT (CREATE REPORT); BACK returns here
+        void ShowReport()
+        {
+            if (!open || ReflexOptions.IsOpen) return;
+            root.AddToClassList("ou-pause-hidden"); input?.Dispose(); input = null;
+            ReflexOptions.OpenReport(() => { if (open && !closing) ShowMain("pause-report"); });
         }
 
         // PHYSICS STUDIO (w-physstudio2, PhysicsStudioOverlay): the live editor over the paused race; BACK returns here
@@ -498,7 +533,7 @@ namespace Reflex.Port.OpenFrontEnd
                 if (choice.riding) OuWidgets.Pill(row, "RIDING", "good");
                 row.RegisterCallback<FocusInEvent>(_ =>
                 {
-                    scroll.ScrollTo(row);
+                    OuUi.ScrollToFocused(scroll, row);
                     detailTitle.text = choice.title;
                     bars.Clear();
                     var stats = choice.item != null ? OpenGarageData.Stats(choice.item.id, choice.item.playerVehicle) : OpenGarageData.Stats(choice.pro.model, -1);
@@ -534,6 +569,93 @@ namespace Reflex.Port.OpenFrontEnd
                 var fill = OuUi.Div("ou-gbar-base", track); fill.style.width = Length.Percent(b);
                 if (s.two) { var extra = OuUi.Div("ou-gbar-bonus", track); extra.style.left = Length.Percent(b); extra.style.width = Length.Percent(Mathf.Clamp(bonus, 0, 100 - b)); }
             }
+        }
+
+        // ------------------------------------------------------------------------------------------------ SOUNDTRACK
+        // The race's music (OriginalWorld/OriginalMusic): what plays now, SKIP SONG (as N anywhere), and the songs that may play:
+        //   SONGS        ALL SONGS / REFLEX / ALIVE / UNTAMED SONGS ONLY: OPTIONS > AUDIO > SOUNDTRACK itself (the same setting), the list follows it
+        //   PLAY ORDER   SHUFFLE (the game's playlist and the shuffle, as ever) / IN ORDER: the list below, one song after another
+        //   SHUFFLE LIST the list in a new random order (for IN ORDER; this launch)
+        // A / Enter on a song plays it now; once it has played out the music goes on (the next one in the list IN ORDER). The music is ducked
+        // under the pause, not stopped, so the change is heard at once; the page stays open and marks the song PLAYING.
+
+        OriginalMusic music;
+        OriginalMusic Music() { if (!music) music = FindAnyObjectByType<OriginalMusic>(); return music; }
+
+        static string SourceShort(string source) =>
+            source == ReflexSong.SourceGame ? "REFLEX" : source == ReflexSong.SourceAlive ? "ALIVE" : source == ReflexSong.SourceUntamed ? "UNTAMED" : source == ReflexSong.SourceUnleashed ? "UNLEASHED" : "YOUR MUSIC";
+
+        void ShowSoundtrack(string focusName = null)
+        {
+            ResetPage("soundtrack", "SOUNDTRACK", "SKIP THE SONG OR PICK ONE TO PLAY NOW");
+            var content = OuUi.Div("ou-page", body);
+            var side = OuUi.Div("ou-page-side ou-pause-side ou-pause-list", content); var aside = OuUi.Div("ou-page-main", content);
+            var back = Button("BACK", "soundtrack-back", () => ShowMain("pause-soundtrack"), side);
+            var skip = Button("SKIP SONG", "soundtrack-skip", SkipSong, side);
+            var filter = OuUi.Spinner("SONGS", () => ReflexSongLibrary.SoundtrackNames[ReflexSettings.Soundtrack], d =>
+            {
+                ReflexSettings.Soundtrack = (ReflexSettings.Soundtrack + d + ReflexSongLibrary.SoundtrackChoices) % ReflexSongLibrary.SoundtrackChoices;
+                ReflexSettings.Save();
+                ReflexCustomMusic.SettingsChanged();
+                ShowSoundtrack("soundtrack-filter");   // (the list follows it)
+            }, side);
+            filter.name = "soundtrack-filter";
+            var order = OuUi.Spinner("PLAY ORDER", () => OriginalMusic.InOrder ? "IN ORDER" : "SHUFFLE", _ => OriginalMusic.InOrder = !OriginalMusic.InOrder, side);
+            order.name = "soundtrack-order";
+            var m = Music();
+            var shuffle = Button("SHUFFLE LIST", "soundtrack-shuffle", () => { var mm = Music(); if (mm) OriginalMusic.ShuffleList(mm.Queue()); ShowSoundtrack("soundtrack-shuffle"); }, side);
+            List<OriginalMusic.Choice> choices;
+            try { choices = m ? m.Queue() : new List<OriginalMusic.Choice>(); }
+            catch (Exception e) { Debug.LogWarning("[Pause] SOUNDTRACK: " + e.Message); choices = new List<OriginalMusic.Choice>(); }
+            var scroll = new ScrollView(ScrollViewMode.Vertical) { name = "soundtrack-scroll" }; scroll.AddToClassList("ou-pause-list-scroll"); scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden; side.Add(scroll);
+            var details = OcUi.Panel(aside, "NOW PLAYING", out var detailBody, out _, "ou-pause-aside ou-pause-stats");
+            details.name = "soundtrack-now";
+            var now = OuUi.Text("", "ou-lead", detailBody); now.name = "soundtrack-now-title"; now.enableRichText = false;
+            var note = OuUi.Text("", "mxa-note", detailBody); note.enableRichText = false;
+            var rows = new List<VisualElement>(); var pills = new List<(string key, VisualElement pill)>(); VisualElement start = null;
+            string playing = m ? m.NowKey : null;
+            foreach (var c in choices)
+            {
+                var choice = c;
+                var row = OuUi.Item(OuUi.Div("ou-trick-row ou-veh-row ou-soundtrack-row", scroll.contentContainer), () => ChooseSong(choice));
+                row.name = "soundtrack-song-" + rows.Count;
+                OuUi.Text(SourceShort(choice.source), "ou-trick-tier ou-veh-class", row).enableRichText = false;
+                string label = string.IsNullOrWhiteSpace(choice.artist) ? choice.title ?? "" : choice.artist + " - " + choice.title;
+                OuUi.Text(label.ToUpperInvariant(), "ou-trick-name", row).enableRichText = false;
+                var pill = OuWidgets.Pill(row, "PLAYING", "good");
+                pills.Add((choice.key, pill));
+                row.RegisterCallback<FocusInEvent>(_ => OuUi.ScrollToFocused(scroll, row));
+                rows.Add(row);
+                if (focusName != null && focusName.StartsWith("soundtrack-song-") ? row.name == focusName : focusName == null && choice.key == playing) start = row;
+            }
+            if (rows.Count == 0) OuUi.Text("No songs were found for this choice in the install or in Mods/Music.", "mxa-note", scroll.contentContainer);
+            // what plays now, read again while the page shows (a chosen song loads, a song plays out, N skips)
+            void Refresh()
+            {
+                var mm = Music();
+                string key = mm ? mm.NowKey : null;
+                now.text = mm && !string.IsNullOrEmpty(mm.NowPlaying) && mm.Audible ? mm.NowPlaying.ToUpperInvariant() : "NOTHING YET";
+                note.text = mm ? mm.WhyNotChoose() ?? "Pick a song to play it now. When it ends, the playlist carries on." : "No soundtrack plays in this ride.";
+                foreach (var (k, p) in pills) p.style.display = k != null && k == key ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+            Refresh();
+            side.schedule.Execute(Refresh).Every(250);
+            var controls = new List<VisualElement> { back, skip, filter, order, shuffle };
+            OuWidgets.LinkColumn(controls.Concat(rows).ToList());
+            if (focusName != null && controls.FirstOrDefault(c => c.name == focusName) is VisualElement control) start = control;
+            nav.OnAlt = SkipSong;
+            OuUi.Hints(hints, (OuUi.KeySubmit, "SELECT"), (OuUi.KeyAlt, "SKIP SONG"), (OuUi.KeyCancel, "BACK"));
+            OuMotion.Enter(side, 0.04f, 0.02f, true);
+            Focus(start ?? skip);
+            if (start != null && rows.Contains(start)) start.schedule.Execute(() => scroll.ScrollTo(start)).ExecuteLater(60);
+        }
+
+        void SkipSong() { if (!ReflexCustomMusic.Skip()) OuSound.Play("Locked"); }
+
+        void ChooseSong(OriginalMusic.Choice choice)
+        {
+            var m = Music();
+            if (!m || !m.Choose(choice)) OuSound.Play("Locked");
         }
 
         static VehicleChoice ChoiceOf(GarageItem v) => new VehicleChoice { key = "pause-vehicle-" + v.playerVehicle, item = v, title = v.title.ToUpperInvariant(), column0 = OpenGarageData.TypeName(v.type).ToUpperInvariant(), column1 = v.title.ToUpperInvariant(), riding = v.equipped };
@@ -579,7 +701,7 @@ namespace Reflex.Port.OpenFrontEnd
             OwnAaaLoading.Show();
             AudioListener.pause = false;
             owner.StopSimulation();
-            ReflexEventSelect.Launch(ev.key, 0, false, scene, 0, garage, Reflex.Port.RxCore.RxMapScale.Current, weather: Reflex.Port.Rendering.ReflexWeather.RideMode, weatherIntensity: Reflex.Port.Rendering.ReflexWeather.RideIntensity);   // the same world: its MAP SCALE and WEATHER kept
+            ReflexEventSelect.Launch(ev.key, 0, false, scene, 0, garage, Reflex.Port.RxCore.RxMapScale.Current, weather: Reflex.Port.Rendering.ReflexWeather.RideMode, weatherIntensity: Reflex.Port.Rendering.ReflexWeather.RideIntensity, splitScreen: Reflex.Port.RxCore.RxSplitScreen.Requested, erosion: Reflex.Port.RxCore.RxTrackWear.RideErosion);   // the same world: its MAP SCALE, WEATHER, SPLIT SCREEN and TRACK EROSION kept
         }
 
         // ------------------------------------------------------------------------------------------------ VEHICLE TUNING
@@ -587,53 +709,107 @@ namespace Reflex.Port.OpenFrontEnd
         // each change is saved to the profile and put on the running vehicle's physics before the next frame (rx_session_tuning_set).
         static readonly string[] TuningColumns = { "Engine1", "Engine2", "Suspension1", "Suspension2", "Tire1", "Tire2", "Braking", "Steering" };
 
-        void ShowTuning()
+        /// The vehicle ridden and its tuning (false: none to tune).
+        bool TuningSubject(out int vehicle, out int[] values, out Dictionary<string, object> modelRow)
+        {
+            vehicle = -1; values = null; modelRow = null;
+            var profile = ReflexProfile.Current;
+            if (profile == null) return false;
+            var g = runtime ? runtime.garage : null;
+            vehicle = g != null && g.vehicleOwner == ReflexWorldFiles.Garage.Player1 && g.vehicleId >= 0 ? g.vehicleId : profile.T("PlayerRider").Int("LastEquippedVehicle", 0, 0);
+            var owned = profile.T("PlayerVehicle");
+            int model = owned.Int("VehicleModelId", owned.Find("PlayerVehicleId", vehicle), -1);
+            var tt = profile.T("PlayerVehicleTuning"); int row = tt.Find("PlayerVehicleId", vehicle);
+            modelRow = model >= 0 ? FeTables.Shared.Rows("VehicleModel").FirstOrDefault(m => FeTables.I(m, "VehicleModelId") == model) : null;
+            if (row < 0 || modelRow == null) return false;
+            values = TuningColumns.Select(c => tt.Int(c, row, 0)).ToArray();
+            return true;
+        }
+
+        OuTuneSlots tuneSlots;   // the tuning page's five tunes (OuTuneSlots.cs)
+
+        void ShowTuning() => ShowTuningAt(null);   // (parameterless: the menu showcase calls it by name)
+        void ShowTuningAt(string focusName)
         {
             ResetPage("tuning", "VEHICLE TUNING", spec?.tiles.FirstOrDefault(t => t.label == "VEHICLE")?.value ?? "");
+            tuneSlots = null;
             var content = OuUi.Div("ou-page", body);
-            var side = OuUi.Div("ou-page-side ou-pause-side ou-pause-tuning", content); var aside = OuUi.Div("ou-page-main", content);
-            var back = Button("BACK", "tuning-back", () => ShowMain("pause-tuning"), side);
-            var profile = ReflexProfile.Current;
-            int vehicle = -1, model = -1, row = -1; ProfileData.Table tt = null;
-            if (profile != null)
-            {
-                var g = runtime ? runtime.garage : null;
-                vehicle = g != null && g.vehicleOwner == ReflexWorldFiles.Garage.Player1 && g.vehicleId >= 0 ? g.vehicleId : profile.T("PlayerRider").Int("LastEquippedVehicle", 0, 0);
-                var owned = profile.T("PlayerVehicle");
-                model = owned.Int("VehicleModelId", owned.Find("PlayerVehicleId", vehicle), -1);
-                tt = profile.T("PlayerVehicleTuning"); row = tt.Find("PlayerVehicleId", vehicle);
-            }
-            var modelRow = model >= 0 ? FeTables.Shared.Rows("VehicleModel").FirstOrDefault(m => FeTables.I(m, "VehicleModelId") == model) : null;
-            if (tt == null || row < 0 || modelRow == null)
+            var side = OuUi.Div("ou-page-side ou-pause-side ou-pause-tuning", content); OuUi.Div("ou-page-main", content);
+            if (!TuningSubject(out int vehicle, out int[] values, out var modelRow))
             {
                 OuUi.Text("No tuning is available for this vehicle.", "mxa-note", side);
-                Focus(back); return;
+                Focus(Button("BACK", "tuning-back", () => ShowMain("pause-tuning"), side)); return;
             }
-            int[] values = TuningColumns.Select(c => tt.Int(c, row, 0)).ToArray();
+            int[] bases = TuningSlots.Bases(modelRow);
+            int model = FeTables.I(modelRow, "VehicleModelId");
+            OpenGarageData.UseModel(model);   // (the five of the model ridden: its own or the shared ones; again before each change below)
+            // the selected tune is the one ridden: a vehicle it was not on yet (chosen in the VEHICLE LIST) takes it here, as a slider change
+            if (runtime != null && TuningSlots.Sync(values, bases) is int[] synced) { SaveTuning(vehicle, synced); TuningSubject(out vehicle, out values, out modelRow); }
+            int[] live = values;
+            // the five tunes: two tabs (the shared five / the five only this model rides; pressing one rides that set, the line under them says
+            // which), five chips, one on (pressing one rides that tune at once), and the selected tune's name under them; above the sliders
+            var slots = tuneSlots = new OuTuneSlots(side, "pause-tune-");
+            var tunes = new List<OuTuneRow>();
+            slots.picked = i =>
+            {   // in place (no page rebuild: the pad walks the chips): the tune on the vehicle, the sliders and the name box drawn again
+                OpenGarageData.UseModel(model);
+                if (i == TuningSlots.Active) return;
+                TuningSlots.Active = i;
+                if (TuningSlots.Sync(live, bases) is int[] v) { SaveTuning(vehicle, v); Array.Copy(v, live, live.Length); }
+                foreach (var t in tunes) t.Draw();
+                slots.Draw();
+            };
+            slots.ownPicked = on =>
+            {   // a tab pressed: the shared five or the model's own (the selected number carries over), their selected tune on the vehicle at once
+                OpenGarageData.UseModel(model);
+                if (on == TuningSlots.Own) return;
+                TuningSlots.SetOwn(on, out var undo);
+                if (TuningSlots.Sync(live, bases) is int[] v)
+                {
+                    if (!SaveTuning(vehicle, v)) { OpenGarageData.UseModel(model); TuningSlots.Undo(undo); slots.Draw(); return; }   // refused: the set it rode, both numbers as they were
+                    Array.Copy(v, live, live.Length);
+                }
+                foreach (var t in tunes) t.Draw();
+                slots.Draw();
+            };
+
             var list = OuUi.Div("ou-pause-tune", side);
-            var details = OcUi.Panel(aside, "WHAT IT DOES", out var detailBody, out _, "ou-pause-aside ou-pause-stats");
-            var description = OuUi.Text("", "ou-lead", detailBody); description.enableRichText = false;
-            var items = new List<VisualElement> { back };
+            var rows = new List<VisualElement>();
             for (int i = 0; i < 5; i++)
             {
                 // OuTuneRow: the same rows as the garage's VEHICLE TUNING (the two ends in the game's words, the verdict); saved and applied at once
-                var tune = new OuTuneRow(list, "pause-tuning-" + i, "ou-pause-tune-row", i, values, modelRow);
-                tune.changed = () => SaveTuning(vehicle, values);
-                tune.row.RegisterCallback<FocusInEvent>(_ => description.text = tune.Description);
-                items.Add(tune.row);
+                var tune = new OuTuneRow(list, "pause-tuning-" + i, "ou-pause-tune-row", i, live, modelRow);
+                tune.changed = () => { SaveTuning(vehicle, live); OpenGarageData.UseModel(model); TuningSlots.Keep(live, bases); };   // (the selected tune is what the sliders say)
+                rows.Add(tune.row); tunes.Add(tune);
             }
-            OuWidgets.LinkColumn(items);
+
+            var back = Button("BACK", "tuning-back", () => ShowMain("pause-tuning"), side);
+
+            // up / down: the tabs (down: the selected chip; up from a chip: the lit tab), the chips, the name (from below: the selected chip),
+            // the sliders, BACK
+            OuWidgets.LinkColumn(rows);
+            ((OuNavItem)slots.nameRow.userData).down = rows[0];
+            ((OuNavItem)rows[0].userData).up = slots.nameRow;
+            ((OuNavItem)rows[rows.Count - 1].userData).down = back;
+            ((OuNavItem)back.userData).up = rows[rows.Count - 1];
             OuMotion.Enter(side, 0.04f, 0.02f, true);
-            Focus(items.Count > 1 ? items[1] : back);
+            var all = rows.Concat(slots.chips).Append(slots.sharedTab).Append(slots.ownTab).Append(slots.nameRow).Append(back);
+            Focus(focusName != null && all.FirstOrDefault(x => x.name == focusName) is VisualElement f ? f : rows[0]);
         }
 
-        void SaveTuning(int vehicle, int[] v)
+        /// False: the profile refused it (the vehicle keeps its tuning).
+        bool SaveTuning(int vehicle, int[] v)
         {
             var tuning = new ReflexGarage.Tuning { engine1 = v[0], engine2 = v[1], suspension1 = v[2], suspension2 = v[3], tire1 = v[4], tire2 = v[5], braking = v[6], steering = v[7] };
-            if (runtime == null) return;
+            if (runtime == null) return true;
             var saved = ReflexProfile.SetTuning(vehicle, tuning);
-            if (saved.Result) runtime.ApplyOpenTuning(tuning);   // queued on the session owner, before the next resumed frame
+            if (saved.Result)
+            {
+                runtime.ApplyOpenTuning(tuning);   // queued on the session owner, before the next resumed frame
+                if (spec != null && spec.practice) Reflex.Port.Practice.RxPractice.TuningChanged(v);   // PRACTICE: the lap being ridden is not counted
+            }
             else { Debug.LogWarning("[Pause] the tuning could not be saved: " + ReflexProfile.Error); OuSound.Play("Locked"); }
+            return saved.Result;
         }
 
         public void CloseForWorldChange() => Close();
@@ -643,6 +819,7 @@ namespace Reflex.Port.OpenFrontEnd
             closing = true;
             try
             {
+                RememberMainFocus();
                 if (ReflexOptions.IsOpen) ReflexOptions.Close();
                 open = waiting = false; page = null; closedFrame = Time.frameCount;
                 input?.Dispose(); input = null;
@@ -652,6 +829,16 @@ namespace Reflex.Port.OpenFrontEnd
                 Reflex.Port.Platform.ReflexCursor.Want(this, false);
             }
             finally { closing = false; }
+        }
+        void RememberMainFocus()
+        {
+            if (!open || page != "main" || nav?.Focused == null) return;
+            var focused = nav.Focused;
+            if (!string.IsNullOrEmpty(focused.name) && focused.name != lastMainFocus)
+            {
+                lastMainFocus = focused.name;
+                nav.DefaultItem = () => focused;
+            }
         }
         void OnDisable() => Close();
         void OnDestroy() { Close(); input?.Dispose(); if (trickAssets?.baseMaterial) Destroy(trickAssets.baseMaterial); }

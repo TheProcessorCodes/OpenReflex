@@ -33,13 +33,13 @@ namespace Reflex.Port.OpenFrontEnd
                 OuUi.Text(entry.role ?? "", "ou-credit-role ou-label", card).enableRichText = false;
                 OuUi.Text(entry.name ?? "", "ou-credit-name ou-display", card).enableRichText = false;
                 if (!string.IsNullOrWhiteSpace(entry.note)) OuUi.Text(entry.note, "ou-credit-note", card).enableRichText = false;
-                card.RegisterCallback<FocusInEvent>(_ => scroll.ScrollTo(card));
+                card.RegisterCallback<FocusInEvent>(_ => OuUi.ScrollToFocused(scroll, card));
                 cards.Add(card);
             }
             var legal = OuUi.Item(OuUi.Div("ou-legal", scroll), null);
             legal.name = "credits-legal";
             OuUi.Text(OpenCredits.Legal, "ou-legal-text", legal).enableRichText = false;
-            legal.RegisterCallback<FocusInEvent>(_ => scroll.ScrollTo(legal));
+            legal.RegisterCallback<FocusInEvent>(_ => OuUi.ScrollToFocused(scroll, legal));
             cards.Add(legal);
             OuWidgets.LinkColumn(cards);
             foreach (var c in cards) ((OuNavItem)c.userData).left = done;

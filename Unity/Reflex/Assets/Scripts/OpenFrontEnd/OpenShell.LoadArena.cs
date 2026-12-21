@@ -174,7 +174,7 @@ namespace Reflex.Port.OpenFrontEnd
             if (Current == Screen.None || Current == Screen.Loading || Current == Screen.Install || Current == Screen.Working || Current == Screen.Garage || _arena != null || IntroBlocksInput) return;   // (the garage: its edits would remake it each time; after it)
             if (Time.realtimeSinceStartup - _arenaWarmFrom < 3f || _world && _world.Status == OpenMenuWorld.State.Loading) return;
             if (!OpenArenaWarm.Due) return;   // (its check is once a second: the selection is not looked up every frame, w-menufps: ~1 ms a frame)
-            OpenArenaWarm.Tick(_browseEvent != null && _setup != null ? OpenLoadArena.Selection(_browseEvent, _setup) : null);
+            OpenArenaWarm.Tick(_browseEvent != null && _setup != null ? OpenLoadArena.Selection(_browseEvent, _setup) : null, _browseEvent?.ev);
         }
         float _arenaWarmFrom = float.MaxValue;
 
@@ -188,6 +188,7 @@ namespace Reflex.Port.OpenFrontEnd
             _nav.Suspended = null;
             OuSound.Play("Back");
             _sounds?.music?.SetEnable(true);
+            if (CareerExReturn()) return;   // (an expanded career round that did not load: its championship, the round still next)
             ShowMain();
         }
     }

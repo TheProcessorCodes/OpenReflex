@@ -6,6 +6,7 @@
 #include "rider_cap.h"
 #include "build_alloc.h"
 #include "build_terrain.h"
+#include "map_scale.h"
 #include "crt.h"
 #include "../src/fmt_db.h"
 #include "../src/fmt_bxml.h"
@@ -167,6 +168,7 @@ rx_addr rx_bp_grid_construct(rx_addr g, uint32_t nx, uint32_t ny, uint32_t capac
     SU32(g, 0x474, rx_reflex_aligned_alloc(rx_mul_sat(U32(g, 0x410), 4)));
     for (int32_t i = 0; i < I32(g, 0x410); i++) SU32(U32(g, 0x474), 4u * (uint32_t)i, 0);
     SU32(g, 0x47c, rx_reflex_aligned_alloc(rx_mul_sat(U32(g, 0x418), 4)));
+    phys_grid_forget(g);   /* KEYED CAP (port addition, phys_coll_grid.h): a new grid at a freed growable grid's address is not growable */
     return g;
 }
 RX_FUNCTION(0x00882370, rx_bp_grid_construct);
@@ -602,6 +604,14 @@ rx_addr rx_physics_world_construct(rx_addr w, rx_addr scene) {
         const uint32_t more = rx_rc_more() ? 3u : 1u;
         rx_bp_cursor_create(w + 0x1954, 0x1e, 0x1e, 0x12c * more, 0xfa, 0xfa);    /* 00773740: generic objects */
         rx_bp_cursor_create(w + 0x1974, 0x1e, 0x1e, 0xc8 * more, 0x14, 0x14);     /* 00773820: rider bodies */
+        /* KEYED CAP (port addition, w-keyedcap, phys_coll_grid.h): on a mounted custom track (rx_ms_custom_track, set at mount, before any
+         * world is built) the event world's keyed grid may grow past the original's 2,000 box slots (the Untamed free ride worlds hold
+         * 1,900+ props, plus vehicle damage parts at run time) and, on a MESH GROUND track, past 40 ids per cell. Nothing is allocated
+         * or changed here: a world that stays under the capacities runs bit for bit as before. Stock levels: never growable. */
+        phys_grid_set_growable(rx_ms_custom_track() && U32(w, 0x19ac) ? U32(U32(w, 0x19ac), 0x30) : 0);
+        /* STATIC CELLS (port addition, issue #64, phys_coll_grid.h): on the same track the static grid's full cells grow on MESH GROUND
+         * instead of losing their last collision object (the original's 500 ids a cell); nothing changes while no cell is full */
+        phys_grid_set_cells_growable(rx_ms_custom_track() && U32(w, 0x19cc) ? U32(U32(w, 0x19cc), 0x30) : 0);
     } else {
         rx_bp_cursor_create(w + 0x1994, 10, 10, 0x96, 0x96, 0x96);
         rx_bp_cursor_create(w + 0x19b4, 10, 10, 100, 0x19, 0x14);
@@ -653,6 +663,8 @@ void rx_bp_grid_set_extent(rx_addr g, rx_addr mn, rx_addr mx) {
 static void grid_boxes_union(rx_addr v, uint32_t elem, rx_addr mn, rx_addr mx) {
     if (!U32(v, 0x18)) return;
     uint32_t n = (U32(v, 0x10) - U32(v, 0xc)) / elem;
+    const uint32_t cap = U32(U32(U32(v, 0x18), 0x30), 0x40c);
+    if (n > cap) n = cap;   /* KEYED CAP (phys_coll_grid.h): records without a box slot are out of the broadphase (never under the capacity) */
     for (uint32_t i = 0; i < n; i++) {
         rx_addr g = U32(U32(v, 0x18), 0x30);
         v4_st(mn, v4_min(v4_ld(mn), v4_ld(U32(g, 0x41c) + 16 * i)));

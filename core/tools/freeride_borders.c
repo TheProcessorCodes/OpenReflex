@@ -17,8 +17,13 @@
  * Also: zone<k> probes ride into the reset zones (TerrainMaterialAt == 7) nearest the base point; env FRB_TARGETS="name:x:z,..." rides into
  * given points (trigger volumes); FRB_DROP="name:x:y:z,..." drops the rider from a height (what he lands on); FRB_LAUNCH="name:x:y:z:vx:vy:vz,..."
  * (w-dfcollide) throws the rider from (x, y, z) at the velocity (ft/s; the simulation set like a remote rider's jump to a record, 004331d0)
- * and follows him 150 frames without input (what he hits in the air: the end point, how far along the throw he got); FRB_TRACE=1 prints the
- * input / reset / water state every 20 frames; FRB_PROBES="cb,edge" runs only those groups (exit, off, zone, cb, edge). The arguments after the mode are positional: [event type [type id]] [frames].
+ * and follows him 150 frames without input (what he hits in the air: the end point, how far along the throw he got);
+ * FRB_RIDE="name:x:y:z:dx:dz,..." (w-untamed-freeride-mesh) starts a probe at (x, y, z) in the air (a mesh ground far over the heightfield:
+ * the plain probes start at the heightfield's height) heading (dx, dz), throttle held, and prints the bike's grip index and wheel drag
+ * factor (simulation +0x88a0 / +0x88a4: the zone maps' values under the wheels, or the original's 0.5 / 0 on a collision entity) every second;
+ * FRB_MOUNT=<track folder> rides a custom track
+ * mounted as <level> (rx_session_mount_level); FRB_TRACE=1 prints the
+ * input / reset / water state every 20 frames; FRB_PROBES="cb,edge" runs only those groups (exit, off, zone, cb, reg, edge). The arguments after the mode are positional: [event type [type id]] [frames].
  * Build (static link with the product objects; it reads guest memory and calls core functions directly):
  *   C=core O=<out>; source core/tools/product_link.sh; rx_product_objs; rx_link_driver <out exe> core/tools/freeride_borders.c */
 #include "rx_api.h"
@@ -29,6 +34,7 @@
 #include "../game/build_alloc.h"
 #include "../game/bike_sim.h"
 #include "../game/bike_remote.h"
+#include "../game/map_scale.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -108,6 +114,7 @@ static void probe(const char* name, float x, float z, float dx, float dz, int fr
     printf("PROBE %s start %.0f %.1f %.0f dir %.2f %.2f facing %.2f %.2f\n", name, p0[0], p0[1], p0[2], dx, dz, f0[0], f0[1]);
     float prior = F32(player, 0x116c), miny = p0[1], maxpast = -1e9f, ride = 0, last[3] = {p0[0], p0[1], p0[2]};
     int resets = 0, jumps = 0, stops = 0, slow = 0, wrecks = 0, wrecked_prev = 0, crossed_zone = -1, crossed_edge = -1, air = 0, maxair = 0;
+    int reg_frames = 0, reg_run = 0, reg_max = 0, putbacks = 0;   /* frames the vehicle spent in the track's reset region (map_scale.h) */
     char reasons[256] = "";
     for (int i = 0; i < frames; i++) {
         float p[3], f[2], sp; pose(p, f, &sp);
@@ -122,6 +129,12 @@ static void probe(const char* name, float x, float z, float dx, float dz, int fr
         if (getenv("FRB_TRACE") && i % 20 == 0) { rx_bike_state b; rx_session_bike(s, &b); printf("    T %d pos %.0f %.1f %.0f speed %.1f in %.2f %.2f %.2f %.2f timer %.2f fade %u keys %d %d %d water %u %u %.2f crash %.2f\n", i, p[0], p[1], p[2], sp, b.inputs[0], b.inputs[1], b.inputs[4], b.inputs[5], F32(player, 0x116c), U32(player, 0x11a0), keys[KB(0)], keys[KB(2)], keys[KB(3)], U32(U32(player, 0x1ac), 0x1310), U32(U32(player, 0x1ac), 0x1314), F32(U32(player, 0x1ac), 0x131c), F32(player, 0x1168)); }
         if (step(keys)) { printf("PROBE %s stopped at frame %d: %s\n", name, i, rx_session_last_error(s)); return; }
         float q[3], g2[2], sq; pose(q, g2, &sq);
+        if (getenv("FRB_RIDE") && i % 60 == 59) {   /* the surface under the wheels as the tyre code reads it */
+            const rx_addr veh = U32(player, 0x1ac), sim = veh ? U32(veh, 0x16d4) : 0;
+            rx_track_info ti; memset(&ti, 0, sizeof ti); rx_session_tracks(s, NULL, 0, &ti);   /* the live tyre track ribbons */
+            if (sim) printf("  RIDE %s frame %d pos %.0f %.1f %.0f speed %.1f grip %.3f drag %.3f mesh_ground %d on_entity %d track_triangles %d strips %d\n", name, i + 1, q[0], q[1], q[2], sq,
+                            F32(sim, 0x88a0), F32(sim, 0x88a4), rx_ms_mesh_ground(), rx_ms_wheel_on_entity(), ti.triangles, ti.strips);
+        }
         if (i == 40 && steer_sign == 1) {   /* learn the steering keys' sign once: the heading must have turned toward the target */
             const float c2 = g2[0] * dz - g2[1] * dx;
             if (fabsf(cross) > 0.2f && fabsf(c2) > fabsf(cross) + 0.05f) steer_sign = -1;
@@ -149,6 +162,12 @@ static void probe(const char* name, float x, float z, float dx, float dz, int fr
         if (crossed_edge < 0 && past > 0.f) crossed_edge = i;
         if (q[1] < miny) miny = q[1];
         const float ddx = q[0] - last[0], ddz = q[2] - last[2];
+        /* a put-back out of the track's reset region (map_scale.h): inside it last frame, outside now, placed (no ride gets there) */
+        if (rx_ms_track_region_count()) {
+            if (rx_ms_track_region_hit(q[0], q[2])) { reg_frames++; if (++reg_run > reg_max) reg_max = reg_run; } else reg_run = 0;
+        }
+        if (rx_ms_track_region_count() && rx_ms_track_region_hit(last[0], last[2]) && !rx_ms_track_region_hit(q[0], q[2]) && sq < 1.f && ++putbacks)
+            printf("  PUTBACK %s frame %d from %.0f %.1f %.0f to %.0f %.1f %.0f reason %u\n", name, i, last[0], last[1], last[2], q[0], q[1], q[2], U32(player, 0x1170));
         if (ddx * ddx + ddz * ddz < 400.f) ride += sqrtf(ddx * ddx + ddz * ddz);
         else if (!(timer > 0.f)) {   /* moved 20+ ft in one frame without the reset timer: a placement no reset reason counts */
             jumps++;
@@ -158,6 +177,21 @@ static void probe(const char* name, float x, float z, float dx, float dz, int fr
         last[0] = q[0]; last[1] = q[1]; last[2] = q[2];
     }
     float p[3], f[2], sp; pose(p, f, &sp);
+    if (rx_ms_track_region_count())
+        printf("REGIONSTAT %s end_in_region %d region_frames %d max_region_run %d putbacks %d\n", name, rx_ms_track_region_hit(p[0], p[2]), reg_frames, reg_max, putbacks);
+    if (getenv("FRB_DEFORM")) {   /* the deformation the ride left: grid cells off the untouched 0.5, the deepest rut and the highest berm in ft */
+        rx_terrain_info ti; memset(&ti, 0, sizeof ti);
+        if (rx_session_terrain(s, &ti) == 0 && ti.samples) {
+            float* d = (float*)malloc(sizeof(float) * ti.samples * 64); long n = 0; float lo = 0.5f, hi = 0.5f;
+            for (uint32_t r0 = 0; d && r0 < ti.samples; r0 += 64) {
+                const int32_t hh = (int32_t)(ti.samples - r0 < 64 ? ti.samples - r0 : 64);
+                if (rx_session_terrain_deform(s, d, 0, (int32_t)r0, (int32_t)ti.samples, hh) != 0) break;
+                for (long k = 0; k < (long)hh * ti.samples; k++) { if (d[k] != 0.5f) n++; if (d[k] < lo) lo = d[k]; if (d[k] > hi) hi = d[k]; }
+            }
+            free(d);
+            printf("  DEFORM %s cells %ld deepest %.3f ft highest %.3f ft (gain %.2f, spacing %.2f ft)\n", name, n, (lo - 0.5f) * 2.f * ti.gain, (hi - 0.5f) * 2.f * ti.gain, ti.gain, ti.spacing);
+        }
+    }
     printf("PROBE %s end %.0f %.1f %.0f rode %.0f ft resets %d [%s] jumps %d stops %d wrecks %d into_zone %s at %d past_edge %s at %d max_past_edge %.0f ft min_y %.1f max_air %.1f s\n",
            name, p[0], p[1], p[2], ride, resets, reasons, jumps, stops, wrecks, crossed_zone >= 0 ? "yes" : "no", crossed_zone, crossed_edge >= 0 ? "yes" : "no", crossed_edge,
            maxpast, miny, maxair / 60.f);
@@ -168,6 +202,12 @@ int main(int argc, char** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     s = rx_session_create(argv[1]);
     if (!s) { fprintf(stderr, "create: %s\n", rx_session_last_error(NULL)); return 1; }
+    /* FRB_MOUNT=<track folder> (w-untamed-fmxbounds): ride a custom track (rx_session_mount_level: the folder's four files as <level>),
+     * e.g. an Untamed freestyle world (Beta_Fmx_Track_Slot_1, location id -1) and its own cannonball boundary */
+    if (getenv("FRB_MOUNT") && rx_session_mount_level(s, argv[2], getenv("FRB_MOUNT")) != 0) { fprintf(stderr, "mount: %s\n", rx_session_last_error(s)); return 1; }
+    /* RX_MAP_SCALE_BASE / RX_MAP_SCALE: the track's default scale and the scale ridden (a track with mod.ini map_scale = 75: 0.75 / 0.75) */
+    if (getenv("RX_MAP_SCALE_BASE") && rx_session_set_map_scale_base(s, (float)atof(getenv("RX_MAP_SCALE_BASE"))) != 0) { fprintf(stderr, "base: %s\n", rx_session_last_error(s)); return 1; }
+    if (getenv("RX_MAP_SCALE") && rx_session_set_map_scale(s, (float)atof(getenv("RX_MAP_SCALE"))) != 0) { fprintf(stderr, "scale: %s\n", rx_session_last_error(s)); return 1; }
     const int mode = atoi(argv[4]);
     rx_event_spec e; rx_session_event_default(&e);
     snprintf(e.event_type, sizeof e.event_type, "%s", argc > 5 ? argv[5] : "FreeRide");
@@ -208,6 +248,9 @@ int main(int argc, char** argv) {
             for (rx_addr n = U32(U32(secs, 4u * (uint32_t)k), 0); n && cbn < 4096; n = U32(n, 0x64)) { cbx[cbn] = F32(n, 0); cbz[cbn] = F32(n, 8); cbn++; }
         printf("CANNONBALL %d sections %d nodes x %.0f .. %.0f z %.0f .. %.0f\n", (int)ns, cbn, F32(blk, 0x300), F32(blk, 0x310), F32(blk, 0x308), F32(blk, 0x318));
     } else printf("CANNONBALL none\n");
+    /* FREE RIDE TRACK REGION (map_scale.h): a custom track's own reset region (Untamed's freestyle crowd areas) */
+    const uint32_t regn = rx_ms_track_region_count();
+    if (regn) printf("REGION %u triangles\n", regn); else printf("REGION none\n");
     /* save the spawn as the first probe's start */
     float sx = p[0], sz = p[2];
     const float hx = fw[0], hz = fw[1];
@@ -229,6 +272,61 @@ int main(int argc, char** argv) {
             char name[16]; snprintf(name, sizeof name, "cb%d", k);
             printf("CB %s node %d at %.0f %.0f\n", name, i, cbx[i], cbz[i]);
             probe(name, cbx[i] - 150.f * dx, cbz[i] - 150.f * dz, dx, dz, frames, box, margin);
+        }
+    }
+    /* reg<k> (w-untamed-fmxbounds): into the track's reset region at FRB_CB (default 4) triangles spread along it, from 150 ft away on the
+     * spawn's side (toward the spawn), riding straight at the triangle's centre */
+    if (regn > 0 && want("reg")) {
+        const float* tr = rx_ms_track_region_tris();
+        const int nreg = getenv("FRB_CB") ? atoi(getenv("FRB_CB")) : 4;
+        for (int k = 0; k < nreg; k++) {
+            const uint32_t i = (uint32_t)((long)regn * (2 * k + 1) / (2 * nreg));
+            const float tx = (tr[6 * i] + tr[6 * i + 2] + tr[6 * i + 4]) / 3.f, tz = (tr[6 * i + 1] + tr[6 * i + 3] + tr[6 * i + 5]) / 3.f;
+            float dx = tx - sx, dz = tz - sz; const float l = hypotf(dx, dz); if (l < 1.f) continue; dx /= l; dz /= l;
+            float bx = tx - 150.f * dx, bz = tz - 150.f * dz;
+            for (int b = 0; b < 40 && rx_ms_track_region_hit(bx, bz); b++) { bx -= 10.f * dx; bz -= 10.f * dz; }   /* start outside the region */
+            char name[16]; snprintf(name, sizeof name, "reg%d", k);
+            printf("REG %s triangle %u at %.0f %.0f\n", name, i, tx, tz);
+            probe(name, bx, bz, dx, dz, frames, box, margin);
+        }
+    }
+    /* ring<k> (w-untamed-fmxbounds): 8 rides from the spawn, outward in the compass directions (+x, +x+z, +z ...), FRB_FRAMES each: the
+     * closed perimeter (the region's grid) must stop every one; gap<k>: rides at the points 80 ft past both ends of each crowd band of the
+     * region's triangles (the ends along the triangles' principal axis: where the a48dc4e9 build let a rider out round Del Sol's arc) */
+    if (regn > 0 && want("ring"))
+        for (int k = 0; k < 8; k++) {
+            const float a = (float)k * 0.78539816f;
+            char name[16]; snprintf(name, sizeof name, "ring%d", k);
+            probe(name, sx, sz, cosf(a), sinf(a), frames, box, margin);
+        }
+    if (regn > 0 && want("gap")) {
+        const float* tr = rx_ms_track_region_tris();
+        double mx = 0, mz = 0;
+        for (uint32_t i = 0; i < regn; i++) { mx += (tr[6 * i] + tr[6 * i + 2] + tr[6 * i + 4]) / 3.0; mz += (tr[6 * i + 1] + tr[6 * i + 3] + tr[6 * i + 5]) / 3.0; }
+        mx /= regn; mz /= regn;
+        double cxx = 0, cxz = 0, czz = 0;
+        for (uint32_t i = 0; i < regn; i++) {
+            const double x = (tr[6 * i] + tr[6 * i + 2] + tr[6 * i + 4]) / 3.0 - mx, z = (tr[6 * i + 1] + tr[6 * i + 3] + tr[6 * i + 5]) / 3.0 - mz;
+            cxx += x * x; cxz += x * z; czz += z * z;
+        }
+        const double ang = 0.5 * atan2(2 * cxz, cxx - czz), ux = cos(ang), uz = sin(ang);
+        double lo = 1e30, hi = -1e30; float lx = 0, lz = 0, hx = 0, hz = 0;
+        for (uint32_t i = 0; i < regn; i++) {
+            const float x = (tr[6 * i] + tr[6 * i + 2] + tr[6 * i + 4]) / 3.f, z = (tr[6 * i + 1] + tr[6 * i + 3] + tr[6 * i + 5]) / 3.f;
+            const double t = (x - mx) * ux + (z - mz) * uz;
+            if (t < lo) { lo = t; lx = x; lz = z; }
+            if (t > hi) { hi = t; hx = x; hz = z; }
+        }
+        const float tx[2] = {lx - 80.f * (float)ux, hx + 80.f * (float)ux}, tz[2] = {lz - 80.f * (float)uz, hz + 80.f * (float)uz};
+        for (int k = 0; k < 2; k++) {
+            float dx = tx[k] - sx, dz = tz[k] - sz; const float l = hypotf(dx, dz); if (l < 1.f) continue; dx /= l; dz /= l;
+            char name[16]; snprintf(name, sizeof name, "gap%d", k);
+            /* from 250 ft before the target on the spawn's side (or the spawn when nearer), out of the region */
+            float bx = sx, bz = sz;
+            if (l > 250.f) { bx = tx[k] - 250.f * dx; bz = tz[k] - 250.f * dz; }
+            for (int b = 0; b < 40 && rx_ms_track_region_hit(bx, bz); b++) { bx -= 10.f * dx; bz -= 10.f * dz; }
+            printf("GAP %s target %.0f %.0f (the crowd band's end + 80 ft) from %.0f %.0f\n", name, tx[k], tz[k], bx, bz);
+            probe(name, bx, bz, dx, dz, frames, box, margin);
         }
     }
     /* the reset zones (TerrainMaterialAt layer 0 == 7, the original's 0054f3e0 test) on a 20 ft grid: the count, and up to three probes
@@ -282,6 +380,18 @@ int main(int argc, char** argv) {
             uint8_t keys[256] = {0};
             for (int i = 0; i < 240; i++) { if (step(keys)) break; pose(q, f2, &sq); if (q[1] < low) low = q[1]; if (i % 30 == 0) printf("  DROP %s frame %d y %.1f speed %.1f\n", nm, i, q[1], sq); }
             printf("DROP %s end %.0f %.1f %.0f lowest %.1f\n", nm, q[0], q[1], q[2], low);
+        }
+    }
+    /* FRB_RIDE="name:x:y:z:dx:dz,...": a probe from the save spot in the air at (x, y, z) heading (dx, dz), throttle held */
+    if (getenv("FRB_RIDE")) {
+        char buf[1024]; snprintf(buf, sizeof buf, "%s", getenv("FRB_RIDE"));
+        for (char* t = strtok(buf, ","); t; t = strtok(NULL, ",")) {
+            char nm[32]; float tx, ty, tz, hx, hz;
+            if (sscanf(t, "%31[^:]:%f:%f:%f:%f:%f", nm, &tx, &ty, &tz, &hx, &hz) != 6) continue;
+            const float hl = sqrtf(hx * hx + hz * hz);
+            if (!(hl > 1e-6f)) continue;
+            drop_y = ty;
+            probe(nm, tx, tz, hx / hl, hz / hl, frames, box, margin);
         }
     }
     /* FRB_LAUNCH="name:x:y:z:vx:vy:vz,...": the rider put at (x, y, z) (the save spot, then the simulation's pose and every node's velocity

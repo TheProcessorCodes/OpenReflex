@@ -12,6 +12,8 @@
 #include "world_veh.h"
 #include "world_node.h"
 #include "phys_terrain.h"
+#include "map_scale.h"
+int rx_ut_mesh_ground_probe(float x, float y_top, float y_bottom, float z, float* out_y, float n[3]);   /* build_scene_anim_untamed.c */
 
 #define A_(a, b) rx_adds((a), (b))
 #define S_(a, b) rx_subs((a), (b))
@@ -237,8 +239,11 @@ void rx_fx_land_animal_vf20(rx_addr P) {
         if ((U32(0, 0x009e30e0) & 1) == 0) { SU32(0, 0x009e30e0, U32(0, 0x009e30e0) | 1); SU32(0, 0x009e30dc, 0); }
         rx_addr T;
         { const rx_addr s = fx_push(0, 0, 0x006d1941); T = rx_world_find_by_controller(0x009e30d4); fx_pop(s); }
+        float mg_y, mg_n[3];   /* PORT ADDITION (MESH GROUND, build_scene_anim_untamed.c): the mesh ground under the animal, not the token heightfield */
+        const int mg = rx_ms_mesh_ground() && rx_ut_mesh_ground_probe(F32(E, 0x30), F32(E, 0x34) + 12.0f, F32(E, 0x34) - 80.0f, F32(E, 0x38), &mg_y, mg_n);
+        if (mg) { SF32(E, 0x34, mg_y); if (U32(P, 0x854) != 0) { SF32(E, 0x10, mg_n[0]); SF32(E, 0x14, mg_n[1]); SF32(E, 0x18, mg_n[2]); } }
         if (U32(P, 0x854) != 0) {
-            if (T != 0) {
+            if (T != 0 && !mg) {
                 const uint32_t a[2] = {T, E + 0x30};
                 const rx_addr s = fx_push(2, a, 0x006d1961); phys_terrain_base_height_normal(E + 0x10, T, E + 0x30); fx_pop(s);
             }
@@ -249,7 +254,7 @@ void rx_fx_land_animal_vf20(rx_addr P) {
             const float y1 = S_(M_(mdx, nx), M_(dz, nz));
             const float z1 = S_(M_(dz, ny), M_(dy, nx));
             SF32(E, 0x20, x1); SF32(E, 0x24, y1); SF32(E, 0x28, z1);
-        } else if (T != 0) {
+        } else if (T != 0 && !mg) {
             const uint32_t a[1] = {E + 0x30}; uint32_t edx = 0;
             const rx_addr s = fx_push(1, a, 0x006d19de); phys_terrain_base_height_at(T, E + 0x30, &edx); fx_pop(s);
         }

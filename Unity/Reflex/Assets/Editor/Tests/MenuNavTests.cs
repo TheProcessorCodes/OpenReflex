@@ -95,6 +95,8 @@ namespace Reflex.Port.Editor
                 Log("on a pad: " + pad + "; on the keyboard: " + keys);
                 Check(keys == "Enter/Esc/Q / E", "a pad's hint names become the keyboard's when the keyboard is used");
                 Check(OuGlyphs.CapClass("Cross") != null && OuGlyphs.CapClass("Enter") == null && OuGlyphs.CapClass("LT / RT") != null, "pad caps are drawn as pad buttons, keys as keys");
+                Check(OuGlyphs.CapClass("Triangle").Contains("mxa-key-ps-triangle") && !OuGlyphs.CapClass("Y").Contains("mxa-key-ps") && OuGlyphs.CapClass("L2 / R2").Contains("mxa-key-ps"), "PlayStation buttons are drawn as the PlayStation pad's, Xbox buttons as the Xbox pad's");
+                Check(OuGlyphs.PsPicture("Accept") != null && OuGlyphs.PsPicture("start") != null && OuGlyphs.PsPicture("Pause") == null, "the PlayStation button pictures load (Textures/Ps*.png)");
             }
             catch (Exception e) { Check(false, "exception: " + e); }
             Log(bad == 0 ? "PASS" : "FAIL " + bad);

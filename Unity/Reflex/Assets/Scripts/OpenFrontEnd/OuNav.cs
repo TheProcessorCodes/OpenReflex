@@ -21,6 +21,9 @@ namespace Reflex.Port.OpenFrontEnd
         public Action<int> adjust;
         /// Explicit neighbours where the nearest item in that direction is the wrong one; null = spatial.
         public VisualElement up, down, left, right;
+        /// A row near the start of a scrolling list (VEHICLE TUNING's first slider): whenever it is whole in view with the list's start, the
+        /// start is shown, even with the row flush at the bottom edge (no margin), so the heading above it stays in view.
+        public bool showListStart;
     }
 
     /// Drives the navigation of one screen (the root holding its items) from OuMenuInput.
@@ -108,6 +111,7 @@ namespace Reflex.Port.OpenFrontEnd
                     sv.contentContainer.Query<VisualElement>(className: "mxa-item").ForEach(x => { if (x.userData is OuNavItem && IsOn(x)) { first ??= x; last = x; } });
                     edge = first == e ? -1 : last == e ? 1 : 0;
                 }
+                if (edge == 0 && e.userData is OuNavItem { showListStart: true }) edge = -2;
                 _edges.Add((sv, edge));
             }
             Reveal(e, _edges);
@@ -138,14 +142,19 @@ namespace Reflex.Port.OpenFrontEnd
             var was = sv.scrollOffset; var off = was;
             if (sv.mode != ScrollViewMode.Horizontal) off.y += RevealDelta(b.yMin, b.yMax, v.yMin, v.yMax, edge, was.y, sv.verticalScroller.highValue);
             if (sv.mode != ScrollViewMode.Vertical) off.x += RevealDelta(b.xMin, b.xMax, v.xMin, v.xMax, edge, was.x, sv.horizontalScroller.highValue);
+            // (never before the list's start: a list that fits its viewport has nothing to scroll, and the margin above its first entry used to
+            // push the whole list down by that much while the entry had the focus)
+            off.x = Mathf.Max(0f, off.x); off.y = Mathf.Max(0f, off.y);
             if ((off - was).sqrMagnitude > 0.01f) sv.scrollOffset = off;
         }
 
         /// How far the content must move (in scroll offset units) to show [lo, hi] inside [vlo, vhi] with a margin. edge -1 / +1: the item is the
         /// first / last of the list, so the list's start / end (offset 0 / high) is shown instead whenever the item stays whole in view with it.
+        /// edge -2 (OuNavItem.showListStart): the list's start whenever the item is whole in view with it, without the margin.
         static float RevealDelta(float lo, float hi, float vlo, float vhi, int edge, float offset, float high)
         {
             float size = hi - lo, span = vhi - vlo;
+            if (edge == -2 && hi + offset <= vhi && lo + offset >= vlo) return -offset;
             float m = Mathf.Min(Mathf.Clamp(size * 0.3f, 6f, 40f), span * 0.15f);
             if (edge < 0 && offset > 0.5f) { if (hi + offset <= vhi - m) return -offset; }   // (the content moves down by `offset`: the item goes with it)
             else if (edge > 0 && offset < high - 0.5f) { float d = high - offset; if (lo - d >= vlo + m) return d; }

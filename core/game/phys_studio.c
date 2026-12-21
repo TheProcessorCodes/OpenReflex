@@ -81,6 +81,15 @@ static const float k_grip_def[RX_PS_GRIP] = {0.1f, 0.3f, 0.5f, 0.65f, 0.8f, 0.9f
 static const char* const k_grip_label[RX_PS_GRIP] = {"MATERIAL 0 (SLICK: DOVER, FREIGHTYARD)", "MATERIAL 1 (LOOSE: ALPINE, CHEYENNE)",
     "MATERIAL 2 (DEFAULT DIRT)", "MATERIAL 3 (FIRM)", "MATERIAL 4 (HARD PACK: FRESNO)", "MATERIAL 5 (GRIPPY)"};
 static const float k_drag_def[RX_PS_DRAG] = {0.0f, 0.75f, 1.0f, 0.25f};
+/* CRASHES (phys_studio.h): factors of the WreckChecker's thresholds and of the wreck recovery window; 1 = the original */
+static const struct { const char* id; const char* label; float lo, hi; const char* desc; } k_wreck[RX_PS_WRECK] = {
+    {"impact", "HARD LANDING CRASHES", 0.0f, 3.0f, "How easily a hard landing throws the rider: the suspension load the rider takes before a wreck starts. 2 = a crash at half the original's load, 0.5 = twice the load, 0 = never."},
+    {"pitch", "NOSE / TAIL TIP CRASHES", 0.0f, 3.0f, "How easily the bike tips the rider off forwards or backwards: the nose-down and nose-up angles a wreck starts at. 2 = half the original's angle, 0 = never."},
+    {"roll", "SIDE TIP CRASHES", 0.0f, 3.0f, "How easily the bike tips the rider off sideways: the lean angles a wreck starts at (a whip or scrub not brought back, a slide). 2 = half the original's angle, 0 = never."},
+    {"yaw", "SIDEWAYS (WHIP) CRASHES", 0.0f, 3.0f, "How easily riding or landing sideways throws the rider: the angle between the bike and its direction of travel a wreck starts at. 2 = half the original's angle, 0 = never."},
+    {"reflex", "REFLEX SAVE TIME", 0.0f, 1.0f, "The time the rider has to save a wreck with the reflex stick, as a share of the original's. 0 = no time: no arrows, the rider falls at once."},
+    {"save", "REFLEX SAVE", 0.0f, 1.0f, "1 = on, the original's. 0 = off: a wreck the rider could have saved with the reflex stick does not happen at all, so the rider rides on with no arrows; a crash the original gives no save for still throws the rider."},
+};
 static const char* const k_drag_label[RX_PS_DRAG] = {"DRAG MATERIAL 0", "DRAG MATERIAL 2", "DRAG MATERIAL 3", "DRAG OTHER MATERIALS"};
 
 static float bf(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
@@ -362,6 +371,9 @@ int rx_ps_catalog_text(char* out, uint32_t cap, uint32_t* required) {
     }
     for (int g = 0; g < RX_PS_GRIP; g++) wr(&w, "G\t%d\t%s\t%.9g\t0\t2\n", g, k_grip_label[g], (double)k_grip_def[g]);
     for (int g = 0; g < RX_PS_DRAG; g++) wr(&w, "D\t%d\t%s\t%.9g\t0\t2\n", g, k_drag_label[g], (double)k_drag_def[g]);
+    /* W: the crash values (id, label, default, min, max, description); not part of the hash (a config without them is unchanged) */
+    for (int g = 0; g < RX_PS_WRECK; g++)
+        wr(&w, "W\t%s\t%s\t1\t%.9g\t%.9g\t%s\n", k_wreck[g].id, k_wreck[g].label, (double)k_wreck[g].lo, (double)k_wreck[g].hi, k_wreck[g].desc);
     return wr_end(&w, required);
 }
 
@@ -372,8 +384,10 @@ static struct {
     uint32_t val[RX_PS_CLASSES][RX_PS_MAX_PARAMS][RX_PS_MAX_COMPS];
     uint8_t grip_mask, drag_mask, grip_global, all_vehicles;   /* all_vehicles: the vehicle values for every rider (AI too) */
     float grip[RX_PS_GRIP], drag[RX_PS_DRAG];
+    uint8_t wreck_mask;                               /* CRASHES: the values that are set (not 1) */
+    float wreck[RX_PS_WRECK];
 } g_cfg;
-int g_rx_ps_armed, g_rx_ps_grip_on;
+int g_rx_ps_armed, g_rx_ps_grip_on, g_rx_ps_wreck_on, g_rx_ps_tutorial, g_rx_ps_wreck_tainted;
 static int g_live_asked;
 
 /* the vehicles of this session the config reached (VehicleFactory_CreateVehicle with a controller; every one with all_vehicles) */
@@ -435,9 +449,20 @@ int rx_ps_class_of_sim(rx_addr S) {
 /* ---- ALIVE CLASSES (phys_studio.h) ------------------------------------------------------------------------------------------- */
 
 typedef struct { char name[32]; uint32_t m[16]; } vp_node;
-typedef struct { int32_t model, cls, atv; ps_param p[108]; uint32_t n_in_file; vp_node nodes[64]; uint32_t n_nodes; } vp_entry;
+typedef struct { int32_t model, cls, atv, fam; ps_param p[108]; uint32_t n_in_file; vp_node nodes[64]; uint32_t n_nodes; } vp_entry;
 /* the class's registered table: the motocross bikes' (108 records, root type "mx") or the ATV's (103, "atv") */
 static int vp_is_atv(int32_t cls) { return cls == RX_VP_ATV1000; }
+/* ... and a machine's (UNTAMED CLASSES, core/plan/UNTAMED_VEHICLES.md): the Buggy / TrophyTruck table (98 records), root type "truck2WD"
+ * over a Pro 2's truck2WD_vehicle (not the Pro Lite's) or "buggy" over buggy_vehicle. A family: the table, the root type the original's
+ * reader checks (0044f690 / 004b0b30), and the classes (RX_PS_*) whose file it is written over. */
+enum { VP_FAM_MX, VP_FAM_ATV, VP_FAM_TRUCK, VP_FAM_BUGGY, VP_FAMS };
+static const struct { const veh_param* tab; const char* const* names; uint32_t n; const char* type; int over_lo, over_hi; } k_vp_fam[VP_FAMS] = {
+    {k_moto_params, k_ps_names_moto, 108, "mx", RX_PS_MX125, RX_PS_MX450F},
+    {k_atv_params, k_ps_names_atv, 103, "atv", RX_PS_ATV, RX_PS_ATV},
+    {k_bt_params, k_ps_names_bt, 98, "truck2WD", RX_PS_TRUCK2WD, RX_PS_TRUCK2WD},
+    {k_bt_params, k_ps_names_bt, 98, "buggy", RX_PS_BUGGY, RX_PS_BUGGY},
+};
+static int vp_fam_of(int32_t cls) { return cls == RX_VP_UX_TROPHY ? VP_FAM_TRUCK : cls == RX_VP_UX_BUGGY ? VP_FAM_BUGGY : vp_is_atv(cls) ? VP_FAM_ATV : VP_FAM_MX; }
 static vp_entry g_vp[RX_VP_MAX];
 static int g_vp_n;
 int g_rx_vp_on;
@@ -498,11 +523,30 @@ static void vp_nodes(rx_addr V, const vp_entry* e) {
         }
         SU8(rec, 0xc, U8(rec, 0xc) & ~1u);   /* the world matrices evaluated again */
     }
-    const rx_addr fv = e->atv ? 0 : U32(V, 0x1550), bv = e->atv ? 0 : U32(V, 0x1554);   /* (the motocross vf28's copies: an ATV's +0x1550 are other nodes) */
+    const int mx = e->fam == VP_FAM_MX;
+    const rx_addr fv = mx ? U32(V, 0x1550) : 0, bv = mx ? U32(V, 0x1554) : 0;   /* (the motocross vf28's copies: an ATV's / a machine's +0x1550 are other things) */
     if (fv) for (uint32_t c = 0; c < 0x10; c += 4) SU32(V, 0x1530 + c, U32(U32(U32(fv, 0), 0x18) + ((uint32_t)U8(fv, 0xb) << 6) + 0x30, c));
     if (bv) for (uint32_t c = 0; c < 0x10; c += 4) SU32(V, 0x1540 + c, U32(U32(U32(bv, 0), 0x18) + ((uint32_t)U8(bv, 0xb) << 6) + 0x30, c));
     fprintf(stderr, "rxcore: ALIVE CLASS %d: %u of the model's hierarchy nodes take the bike's own rest pose\n", (int)e->cls, done);
 }
+
+/* OPEN REFLEX's tune of an Alive class (user request 2026-11-09: the 50cc "isn't very controllable in air and a bit too weak", the ATV 1000
+ * "underpowered"), applied to the file's values as they are read, so every client rides the same physics (the boards alive_mx50 /
+ * alive_atv1000 time it):
+ *   air      the airborne records (AirBorne_*, VehicleSim_AirBorne*) stay the Reflex class file's: Alive's values (the take-off spin kept
+ *            nearly whole, an air drag ~6x Reflex's) go with Alive's own air control (AirBorne_Pos_* / _Vel_*, which Reflex has not)
+ *   torque   Engine_TorqueCurve's torques scaled (the ATV 1000's peak 35.6 to Reflex's ATV's 48)
+ *   final    DriveTrain_FinalRatio scaled (the 50cc's 4.0 to 3.4: it ran out of revs at 62 in top gear)
+ *   rear     RearSuspension_SpringRestLength (> 0: set): the 50cc's 4.2 (the 125's, for a 1.78 ft arm) hung its 1.0 ft arm at full
+ *            extension right at the fold-over guard of the arm solve (bike_slot16: the arm's direction past z -0.7 snaps to a fixed one,
+ *            and the rear anchor with it), so in the air the rear wheel and the arm fluttered every other frame; 4.1 hangs it 0.1 ft higher
+ *            (-0.75 at most, leaning included)
+ * The MXFR650 is Alive's as it is. core/plan/ALIVE_BIKES.md "Playtest fixes". */
+static const struct { int32_t cls; int reflex_air; float torque, final_ratio, rear_rest; } k_vp_tune[] = {
+    {RX_VP_MX50, 1, 1.2f, 0.85f, 4.1f},
+    {RX_VP_ATV1000, 1, 1.35f, 1.0f, 0.0f},
+};
+static int vp_air_record(const char* name) { return strncmp(name, "AirBorne_", 9) == 0 || strncmp(name, "VehicleSim_AirBorne", 19) == 0; }
 
 /* the file's values as the original's reader would read them (load_class's reading, over the registration defaults) */
 int rx_vp_set(int32_t vehicle_model, int32_t cls, const uint8_t* data, uint32_t size, char* report, uint32_t cap) {
@@ -512,14 +556,17 @@ int rx_vp_set(int32_t vehicle_model, int32_t cls, const uint8_t* data, uint32_t 
     for (int i = 0; i < g_vp_n; i++) if (g_vp[i].model == vehicle_model) e = &g_vp[i];
     if (!e) { if (g_vp_n >= RX_VP_MAX) return -2; e = &g_vp[g_vp_n]; }
     vp_entry t; memset(&t, 0, sizeof t);
-    t.model = vehicle_model; t.cls = cls; t.atv = vp_is_atv(cls);
-    const veh_param* tab = t.atv ? k_atv_params : k_moto_params;
-    const char* const* names = t.atv ? k_ps_names_atv : k_ps_names_moto;
-    const uint32_t ntab = t.atv ? 103u : 108u;
+    t.model = vehicle_model; t.cls = cls; t.atv = vp_is_atv(cls); t.fam = vp_fam_of(cls);
+    int reflex_air = 0; float torque = 1.0f, final_ratio = 1.0f, rear_rest = 0.0f; uint32_t air_kept = 0;
+    for (size_t k = 0; k < sizeof k_vp_tune / sizeof k_vp_tune[0]; k++)
+        if (k_vp_tune[k].cls == cls) { reflex_air = k_vp_tune[k].reflex_air; torque = k_vp_tune[k].torque; final_ratio = k_vp_tune[k].final_ratio; rear_rest = k_vp_tune[k].rear_rest; }
+    const veh_param* tab = k_vp_fam[t.fam].tab;
+    const char* const* names = k_vp_fam[t.fam].names;
+    const uint32_t ntab = k_vp_fam[t.fam].n;
     fmt_bxml* d = fmt_bxml_parse(data, size);
     if (!d) return -3;
     const char* type = fmt_bxml_attr_str(d, 0, "type");
-    if (!type || strcmp(type, t.atv ? "atv" : "mx") != 0) { fmt_bxml_free(d); return -4; }   /* 0043a560's / 0048b680's root check */
+    if (!type || strcmp(type, k_vp_fam[t.fam].type) != 0) { fmt_bxml_free(d); return -4; }   /* 0043a560's / 0048b680's / 0044f690's / 004b0b30's root check */
     const int nch = fmt_bxml_child_count(d, 0);
     for (int k = 0; k < nch;) {
         const int node = fmt_bxml_child(d, 0, k);
@@ -528,6 +575,7 @@ int rx_vp_set(int32_t vehicle_model, int32_t cls, const uint8_t* data, uint32_t 
         while (k + run < nch && strcasecmp(fmt_bxml_tag(d, fmt_bxml_child(d, 0, k + run)), tag) == 0) run++;
         for (uint32_t i = 0; i < ntab; i++) {
             if (strcasecmp(names[i], tag) != 0) continue;
+            if (reflex_air && vp_air_record(names[i])) { air_kept++; break; }   /* the tune: the Reflex class file's air */
             ps_param* p = &t.p[i];
             p->kind = tab[i].kind; p->in_file = 1; t.n_in_file++;
             float f[20]; memset(f, 0, sizeof f);
@@ -554,6 +602,10 @@ int rx_vp_set(int32_t vehicle_model, int32_t cls, const uint8_t* data, uint32_t 
                 p->def[2 * n] = fb(attr_float(d, node, "mleft", 0.0f));
                 p->def[2 * n + 1] = fb(attr_float(d, node, "mright", 0.0f));
             }
+            if (torque != 1.0f && p->kind == 2 && strcmp(names[i], "Engine_TorqueCurve") == 0)
+                for (int j = 0; j < p->knots; j++) p->def[j] = fb(bf(p->def[j]) * torque);   /* (the knots' y: their torques) */
+            if (final_ratio != 1.0f && p->kind == 0 && strcmp(names[i], "DriveTrain_FinalRatio") == 0) p->def[0] = fb(bf(p->def[0]) * final_ratio);
+            if (rear_rest > 0.0f && p->kind == 0 && strcmp(names[i], "RearSuspension_SpringRestLength") == 0) p->def[0] = fb(rear_rest);
             break;
         }
         k += run;
@@ -563,13 +615,14 @@ int rx_vp_set(int32_t vehicle_model, int32_t cls, const uint8_t* data, uint32_t 
     *e = t;
     if (e == &g_vp[g_vp_n]) g_vp_n++;
     g_rx_vp_on = 1;
-    if (report && cap) snprintf(report, cap, "%u of %u records for VehicleModelId %d (class %d)", t.n_in_file, ntab, (int)vehicle_model, (int)cls);
+    if (report && cap) snprintf(report, cap, "%u of %u records for VehicleModelId %d (class %d; tune: %u air records kept, torque x%.2f, final ratio x%.2f)",
+                                t.n_in_file, ntab, (int)vehicle_model, (int)cls, air_kept, (double)torque, (double)final_ratio);
     return (int)t.n_in_file;
 }
 
 static void vp_apply(rx_addr P, const vp_entry* e) {
-    const veh_param* tab = e->atv ? k_atv_params : k_moto_params;
-    for (uint32_t i = 0; i < (e->atv ? 103u : 108u); i++) {
+    const veh_param* tab = k_vp_fam[e->fam].tab;
+    for (uint32_t i = 0; i < k_vp_fam[e->fam].n; i++) {
         const ps_param* p = &e->p[i];
         if (!p->in_file) continue;
         const rx_addr rec = P + tab[i].off;
@@ -581,9 +634,9 @@ static void vp_apply(rx_addr P, const vp_entry* e) {
 
 void rx_ps_params_loaded(rx_addr P, int cls) {
     int seen = cls;
-    if (g_vp_n && g_vp_ctx_local && ((cls >= RX_PS_MX125 && cls <= RX_PS_MX450F) || cls == RX_PS_ATV))
+    if (g_vp_n && g_vp_ctx_local && cls >= 0 && cls < RX_PS_CLASSES)
         for (int i = 0; i < g_vp_n; i++)
-            if (g_vp[i].model == g_vp_ctx_model && g_vp[i].atv == (cls == RX_PS_ATV)) {
+            if (g_vp[i].model == g_vp_ctx_model && cls >= k_vp_fam[g_vp[i].fam].over_lo && cls <= k_vp_fam[g_vp[i].fam].over_hi) {
                 vp_apply(P, &g_vp[i]); seen = g_vp[i].cls; g_vp_ctx_entry = i;
                 fprintf(stderr, "rxcore: ALIVE CLASS %d: VehicleModelId %d's parameters (class %s) overwritten by %u records of its own file\n",
                         (int)g_vp[i].cls, (int)g_vp_ctx_model, k_cls[cls].id, g_vp[i].n_in_file);
@@ -643,6 +696,18 @@ float rx_ps_drag(uint32_t material, float k) {
     const int g = material == 0 ? 0 : material == 2 ? 1 : material == 3 ? 2 : 3;
     return (g_cfg.drag_mask >> g & 1) ? g_cfg.drag[g] : k;
 }
+/* CRASHES: the factor `which` for the rider of `vehicle` (V + 0x190: the rider, its +0x1f0 the player index, -1 a computer rider) */
+float rx_ps_wreck(int which, rx_addr vehicle) {
+    if (!g_rx_ps_wreck_on || g_rx_ps_tutorial || which < 0 || which >= RX_PS_WRECK || !(g_cfg.wreck_mask >> which & 1)) return 1.0f;
+    if (!g_cfg.all_vehicles) {
+        const rx_addr rider = vehicle ? U32(vehicle, 0x190) : 0;
+        if (!rider || I32(rider, 0x1f0) < 0) return 1.0f;
+    }
+    return g_cfg.wreck[which];
+}
+/* REFLEX SAVE OFF (phys_studio.h): this vehicle's rider keeps riding where a wreck could have been saved */
+int rx_reflex_save_off(rx_addr vehicle) { return g_rx_ps_wreck_on && rx_ps_wreck(RX_PS_WRECK_SAVE, vehicle) < 0.5f; }
+int rx_ps_crashes_changed(void) { return g_cfg.wreck_mask != 0 || g_rx_ps_wreck_tainted; }
 /* a config with changes was set at some point of this session (a live edit too, a later revert to the original's values included):
  * the event keeps no offline records or highlights (the leave's commit and the highlight progress test it) */
 static int g_tainted;
@@ -654,6 +719,7 @@ void rx_ps_arm(int on) { g_live_asked = on; g_rx_ps_armed = g_cfg.on || g_live_a
  *   v <class id> <parameter name> <component> <value>      a vehicle value (tab separated; '#' starts a comment line)
  *   g <material 0..5> <grip>                              00461680's material grip
  *   d <material 0..3> <factor>                            00461760's factor (everyone: the function has no vehicle)
+ *   w <impact | pitch | roll | yaw | reflex> <factor>     CRASHES: a wreck threshold group's sensitivity / the reflex save window
  *   o grip_global <0 | 1>                                 the grip table for every vehicle, not only the local players' */
 static int find_class(const char* id) {
     for (int ci = 0; ci < RX_PS_CLASSES; ci++) if (strcasecmp(k_cls[ci].id, id) == 0) return ci;
@@ -677,6 +743,7 @@ static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ?
 void rx_ps_reset(void) {
     memset(&g_cfg, 0, sizeof g_cfg);
     g_rx_ps_grip_on = 0;
+    g_rx_ps_wreck_on = 0;
     g_rx_ps_armed = g_live_asked;
 }
 
@@ -725,6 +792,15 @@ int rx_ps_set_text(const char* text, char* report, uint32_t cap) {
             if (dg) { g_cfg.drag[m] = cv; g_cfg.drag_mask |= (uint8_t)(1u << m); }
             else { g_cfg.grip[m] = cv; g_cfg.grip_mask |= (uint8_t)(1u << m); }
             applied++;
+        } else if (f[0][0] == 'w' && !f[0][1] && nf == 3) {
+            int g = 0;
+            while (g < RX_PS_WRECK && strcmp(k_wreck[g].id, f[1]) != 0) g++;
+            if (g == RX_PS_WRECK) { bad++; wr(&rep, "line %d: no crash value '%.16s'\n", line_no, f[1]); continue; }
+            if (!parse_value(f[2], &v)) { bad++; wr(&rep, "line %d: '%.32s' is not a number\n", line_no, f[2]); continue; }
+            const float cv = clampf(v, k_wreck[g].lo, k_wreck[g].hi);
+            if (cv != v) clamped++;
+            if (g == RX_PS_WRECK_SAVE && cv != 1.0f && cv != 0.0f) { bad++; wr(&rep, "line %d: save is 0 or 1\n", line_no); continue; }
+            if (cv != 1.0f) { g_cfg.wreck[g] = cv; g_cfg.wreck_mask |= (uint8_t)(1u << g); applied++; }
         } else if (f[0][0] == 'o' && !f[0][1] && nf == 3 && strcmp(f[1], "grip_global") == 0) {
             g_cfg.grip_global = atoi(f[2]) != 0;
         } else if (f[0][0] == 'o' && !f[0][1] && nf == 3 && strcmp(f[1], "all_vehicles") == 0) {
@@ -733,7 +809,9 @@ int rx_ps_set_text(const char* text, char* report, uint32_t cap) {
     }
     g_cfg.on = applied > 0;
     if (g_cfg.on) g_tainted = 1;
+    if (g_cfg.wreck_mask) g_rx_ps_wreck_tainted = 1;
     g_rx_ps_grip_on = g_cfg.grip_mask || g_cfg.drag_mask;
+    g_rx_ps_wreck_on = g_cfg.wreck_mask != 0;
     g_rx_ps_armed = g_cfg.on || g_live_asked;
     if (clamped) wr(&rep, "%d value(s) clamped to their bounds\n", clamped);
     wr(&rep, "%d value(s) set, %d line(s) refused\n", applied, bad);
@@ -749,6 +827,7 @@ int rx_ps_get_text(char* out, uint32_t cap, uint32_t* required) {
                 if (g_cfg.mask[ci][i] >> c & 1) wr(&w, "v\t%s\t%s\t%d\t%.9g\n", k_cls[ci].id, k_cls[ci].names[i], c, (double)bf(g_cfg.val[ci][i][c]));
     for (int g = 0; g < RX_PS_GRIP; g++) if (g_cfg.grip_mask >> g & 1) wr(&w, "g\t%d\t%.9g\n", g, (double)g_cfg.grip[g]);
     for (int g = 0; g < RX_PS_DRAG; g++) if (g_cfg.drag_mask >> g & 1) wr(&w, "d\t%d\t%.9g\n", g, (double)g_cfg.drag[g]);
+    for (int g = 0; g < RX_PS_WRECK; g++) if (g_cfg.wreck_mask >> g & 1) wr(&w, "w\t%s\t%.9g\n", k_wreck[g].id, (double)g_cfg.wreck[g]);
     if (g_cfg.grip_global) wr(&w, "o\tgrip_global\t1\n");
     if (g_cfg.all_vehicles) wr(&w, "o\tall_vehicles\t1\n");
     return wr_end(&w, required);

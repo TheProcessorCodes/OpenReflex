@@ -8,6 +8,7 @@
 #include "world_veh.h"
 #include "phys_terrain.h"
 #include "world_wreck.h"
+#include "map_scale.h"
 /* x87 `fld m32; fstp m32`: a NaN keeps its payload, an SNaN comes out quiet (loop_cam.h cam_x87_bits) */
 static uint32_t fw20_x87(uint32_t b) {
     return ((b & 0x7f800000u) == 0x7f800000u && (b & 0x007fffffu)) ? (b | 0x00400000u) : b;
@@ -115,6 +116,12 @@ static int fw20_probe(rx_addr sim,rx_addr S,rx_addr terrain,rx_v4 down,rx_addr r
   if(found){SU32(S,0x90+4*i,1);if(U8(hit,0)&&F32(point,4)<F32(hit,0x14))rx_st4(point,rx_ld4(hit+0x10));}
   else if(U8(hit,0)){SU32(S,0x90+4*i,1);rx_st4(point,rx_ld4(hit+0x10));}
   else SU32(S,0x90+4*i,0);
+  /* MESH GROUND (port addition, bike_setup.c): the heightfield lower than the ray reaches is no ground */
+  if(rx_ms_mesh_ground()&&U32(S,0x90+4*i)&&F32(point,4)<F32(S+0xe0+32*i,4)){
+   float d;const float y0=F32(S+0xd0+32*i,4),y1=F32(S+0xe0+32*i,4);   /* the first probe: the mesh surface from up to 4 ft over the ray start (bike_setup.c) */
+   if(!second&&rx_ms_mesh_ground_deck(F32(point,0),y0,F32(point,8),&d)&&d>=y1&&d<=y0+4.0f)SF32(point,4,d);
+   else SU32(S,0x90+4*i,0);
+  }
  }
  return U32(S,0x90)&&U32(S,0x94)&&U32(S,0x98)&&U32(S,0x9c);
 }
@@ -141,6 +148,7 @@ static void fw20_place(rx_addr sim,rx_addr pos,rx_addr dir,rx_addr out_pos,rx_ad
  rx_st4(S+0xb0,rx_ld4(S+0x60));
  fw20_reset(sim,S+0xc0,S+0xb0,base+0x4aa);
  const rx_v4 down=v4(0,20,0,0);rx_st4(S+0x40,down);
+ int placed=0;
  if(fw20_probe(sim,S,terrain,down,base+0x5ce,base+0x605,0,radii,base)){
   rx_v4 aa=v4_sub(rx_ld4(S+0x150),rx_ld4(S+0x180));
   rx_v4 bb=v4_sub(rx_ld4(S+0x160),rx_ld4(S+0x170));
@@ -165,7 +173,15 @@ static void fw20_place(rx_addr sim,rx_addr pos,rx_addr dir,rx_addr out_pos,rx_ad
    rx_v4 final=v4_sub(rx_ld4(S+0xc0),v4_mul(v4_splat(distance),rx_ld4(0x00d616a0)));
    rx_st4(S+0xc0,final);rx_st4(out_pos,final);
    rx_v4 q=rx_ld4(S+0xb0);rx_st4(out_fwd,bike_rotate(q,rx_ld4(0x00d61680)));rx_st4(out_up,fw20_final_up(q));
+   placed=1;
   }
+ }
+ /* MESH GROUND (port addition, bike_setup.c): a failed probe keeps the pose set before it, 3.5 over the mesh deck at least */
+ if(!placed&&rx_ms_mesh_ground()){
+  rx_v4 q=rx_ld4(S+0xb0);float d;
+  rx_st4(out_pos,rx_ld4(S+0xc0));
+  if(rx_ms_mesh_ground_deck(F32(out_pos,0),F32(pos,4),F32(out_pos,8),&d)&&d+3.5f>F32(out_pos,4))SF32(out_pos,4,d+3.5f);
+  rx_st4(out_fwd,bike_rotate(q,rx_ld4(0x00d61680)));rx_st4(out_up,fw20_final_up(q));
  }
  rx_set_sp(entry);
 }

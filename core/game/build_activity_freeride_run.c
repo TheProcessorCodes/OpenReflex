@@ -4,6 +4,7 @@
  * Helpers: 007d2820 (the scene's entities of a type in the named group), 005555a0 (the event type's index by name), 005605e0 (which tracks exist for the
  * triggers' events), 0056aed0 (the first kind of the race tracks the database has). core/notes/product_chain.md. */
 #include "build_activity_int.h"
+#include "track_wear.h"
 #include "rider_cap.h"
 #include "world_veh_damage.h"
 #include "build_tables.h"
@@ -484,7 +485,8 @@ void rx_activity_vf18(rx_addr A) {
     SU32(A, 0xbc0, 0);
     if (U32(w, 0x20138) != 0) { const rx_addr t = terrain_of_scene(U32(w, 0x20138)); if (t) SU32(t, 0x449c, 0); }
     ACT_CALL(1, rx_world_set_terrain_wetness(w, 1.0f));
-    if (U32(w, 0x20138) != 0) { const rx_addr t = terrain_of_scene(U32(w, 0x20138)); if (t) SU32(t, 0x44b8, 1); }
+    /* PORT ADDITION (TRACK WEAR, game/track_wear.h): KEEP TERRAIN arms no level reset */
+    if (U32(w, 0x20138) != 0 && !rx_track_keep_terrain()) { const rx_addr t = terrain_of_scene(U32(w, 0x20138)); if (t) SU32(t, 0x44b8, 1); }
     rx_mud_records_clear_amounts();
     rx_mud_records_clear_wetness();
     SU32(A, 0xff06c, 0);

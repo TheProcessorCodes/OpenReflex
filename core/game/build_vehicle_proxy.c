@@ -149,6 +149,9 @@ RX_FUNCTION(0x007743a0, rx_phys_dynamic_push);
  * of the vector's broadphase cursor (+0x18 -> +0x30), then BroadphaseGrid_Insert */
 void rx_phys_dynamic_insert(rx_addr vec, uint32_t index) {
     if (!U32(vec, 0x18)) return;
+    /* KEYED CAP (port addition, phys_coll_grid.h): the box arrays hold `capacity` ids; past it the growable grid grows, any other grid
+     * leaves the object out of the broadphase instead of writing past the blocks (no-op under the capacity) */
+    if (!phys_grid_box_slot(U32(U32(vec, 0x18), 0x30), index)) return;
     rx_addr e = U32(vec, 0xc) + 0xe0 * index;
     rx_addr shape = U32(e, 0x2c);
     const rx_addr entry_sp = rx_sp();

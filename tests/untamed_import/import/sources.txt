@@ -1,0 +1,16 @@
+# The in-client importer (the scan and the import); the converter it runs is ../../untamed_convert/foundation.txt and build/sources.txt.
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedImporter.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedImporter.Import.cs
+Unity/Reflex/Assets/Scripts/Content/LibraryFiles.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedImporter.Music.cs
+# the game soundtracks: the installer, the Alive songs, the music pool's tag reader and its Pool
+Unity/Reflex/Assets/Scripts/Content/ReflexGameMusic.cs
+Unity/Reflex/Assets/Scripts/Content/AliveImport/AliveMusic.cs
+Unity/Reflex/Assets/Scripts/Content/ReflexSongLibrary.cs
+# the Untamed vehicles' scan and converter (UntamedVehicleSource: the importer's scan names it), their physics files and the
+# PNG writer they use (AliveBikeMaps)
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedVehicles.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedVehicles.Materials.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedVehicles.Rig.cs
+Unity/Reflex/Assets/Scripts/Content/AliveImport/AliveBikeMaps.cs
+Unity/Reflex/Assets/Scripts/Content/UntamedImport/UntamedVehiclePhysics.cs

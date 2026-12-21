@@ -4,6 +4,7 @@
  * Private copies (documented): the node set clone with a flag (FUN_007ddb40 flag 1: appends a root node), Node_UpdateSubtreeBounds
  * 007dbde0 / ModelAsset_RootBounds 007dd450 (build_model.c keeps them static; anim_node.c's start their walk through the original). */
 #include "build_scene_int.h"
+#include "map_scale.h"
 #include "crt_util.h"
 #include "build_rider.h"
 #include "build_model.h"
@@ -12,6 +13,7 @@
 #include "anim.h"
 #include "crt.h"
 #include "fx_bind.h"
+void rx_spline_collision_add(rx_addr e, rx_addr h, int32_t material);   /* spline_collision.c (MOVING COLLISION, port addition) */
 
 #define ZERO_VEC 0x00d61670u
 #define IDENT    0x00d61600u
@@ -247,6 +249,7 @@ uint32_t rx_anim_spline_loop_vf5(rx_addr e, uint32_t reader) {
     }
     rx_addr spline = rs_asset("AnimationSpline");
     SU32(e, 0x370, spline);
+    rx_ms_spline_mark(spline);   /* MAP SCALE (port): a level's spline follows its world (nothing at 1) */
     SU32(spline, 0x4c, 1);
     SU32(e, 0x368, scene_x87c(U32(U32(spline, 0x44), 0x4c)));
     SU32(U32(e, 0x370), 0x4c, 0);
@@ -273,6 +276,8 @@ uint32_t rx_anim_spline_loop_vf5(rx_addr e, uint32_t reader) {
     SF32(e, 0x380, rx_sqrts((m[2] * m[2] + m[6] * m[6]) + m[10] * m[10]));
     SU16(e, 0xb0, (U16(e, 0xb0) & 0xffef) | 8);
     if (U32(e, 0x3a0)) { fprintf(stderr, "rxcore: scene: AnimEntitySplineAnimLoop SoundActions (FUN_006baae0) is not built\n"); abort(); }
+    /* MOVING COLLISION (port addition, spline_collision.c): an AnimationCollisionAsset only the Untamed importer writes, on a custom track */
+    if (rx_ms_custom_track() && rs_has("AnimationCollisionAsset", 0)) rx_spline_collision_add(e, rs_asset("AnimationCollisionAsset"), rs_enum("CollisionAudioMaterial"));
     return 0;
 }
 RX_FUNCTION(0x006ba690, rx_anim_spline_loop_vf5)

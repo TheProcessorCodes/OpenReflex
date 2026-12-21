@@ -19,6 +19,7 @@ namespace Reflex.Port.OpenFrontEnd
         public sealed class Rider
         {
             public string name; public bool local;
+            public string nation;   // its flag left of the name (null / "" for none)
             public int points; public float total;          // SeriesPoints / Freestyle's judged scores summed
             public int[] place = new int[RxChampWeekend.MaxStages], gate = new int[RxChampWeekend.MaxStages];
             public float[] bestLap = new float[RxChampWeekend.MaxStages], score = new float[RxChampWeekend.MaxStages];

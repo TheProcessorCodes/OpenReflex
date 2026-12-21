@@ -101,7 +101,7 @@ namespace Reflex.Port.Showcase
                 if (!additive) foreach (var b in p.Anim.blocks) if (b.additive) b.addMax = 0f;
                 float len = p.Anim.Length();
                 Debug.Log(Tag + stunt + " (" + (p.Atv ? "ATV" : "MX") + ") length " + len.ToString("F2") + " s: " + string.Join(", ", p.Anim.blocks.Select(b =>
-                    b.name + (b.additive ? " [additive start " + b.start.ToString("F2") + " span " + b.Span.ToString("F2") + " rider length " + b.rider.length.ToString("F2") + "]" : b.vehicle != null ? "+v" : ""))));
+                    b.name + (b.additive ? " [additive start " + b.start.ToString("F2") + " span " + b.Span.ToString("F2") + " rider length " + b.rider.length.ToString("F2") + "]" : ""))));
                 foreach (var b in p.Anim.blocks.Where(b => b.additive))
                 {
                     b.rider.Extent(out float tr, out float turn);

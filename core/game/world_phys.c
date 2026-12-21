@@ -143,7 +143,9 @@ static int sims_parallel(rx_addr world, const uint32_t* dt_arg) {
  * With the worker flag 0xa946c4 the simulations are split: up to 12 (a quarter) go to the worker thread through the job
  * table 0xa7f750 (count 0xa946cc, dt 0xa946d0, busy flag 0xa946d4), half of the rest run here before the worker is woken
  * (SetEvent on 0xd61380), the rest after, then this thread waits (Sleep(1)) until the worker clears the busy flag. */
+void rx_spline_collision_update(rx_addr world);   /* spline_collision.c (MOVING COLLISION, port addition): nothing without such entities */
 void rx_world_solver_dispatch(rx_addr world, float dt) {
+    rx_spline_collision_update(world);
     world_frame f = world_frame_flat(4, 0);   /* push ebx; push ebp; push esi; push edi */
     const rx_addr dt_slot = f.entry + 4;
     WORLD_CALL_SP(4, rx_world_kinematic_collide_water(world));
@@ -913,6 +915,10 @@ RX_FUNCTION(0x0076a360, rx_world_kinematic_integrate)
 /* A kinematic body's broad-phase box, read from the keyed grid (+0x41c min / +0x420 max arrays, 16 bytes per object). */
 static void keyed_box(rx_addr world, uint32_t idx, rx_addr box, rx_addr query) {
     const rx_addr kgrid = U32(U32(world, 0x19ac), 0x30);
+    if (idx >= U32(kgrid, 0x40c)) {   /* KEYED CAP (phys_coll_grid.h): a body left out of the broadphase meets nothing (never under the capacity) */
+        v4_st(box, v4_splat(1e30f)); v4_st(query, v4_splat(-1e30f));
+        return;
+    }
     v4_st(box, v4_ld(U32(kgrid, 0x41c) + idx * 16));
     v4_st(query, v4_ld(U32(kgrid, 0x420) + idx * 16));
 }

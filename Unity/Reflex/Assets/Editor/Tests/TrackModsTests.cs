@@ -55,6 +55,8 @@ namespace Reflex.Port.Editor
                 Set(Path.Combine(root, "Zoë's tracks", "Practice"), "BETA_TRACK_SLOT_1", "DATABASE", "LEVEL", "PACKAGE", "SCENE");
                 File.WriteAllText(Path.Combine(root, "Zoë's tracks", "Practice", "mod.ini"), "name = Practice Loop\nauthor = Zoë\nthumbnail = shot.png\nkind = supercross\n");
                 Touch(Path.Combine(root, "Zoë's tracks", "Practice", "shot.png"));
+                Set(Path.Combine(root, "Untamed", "kittery-wp-v0"), "Beta_Nat_Track_Slot_1", "database", "level", "package", "scene");
+                File.WriteAllText(Path.Combine(root, "Untamed", "kittery-wp-v0", "mod.ini"), "name = Kittery Point Waypoint Race (Untamed)\nkind = waypoint\n");
                 Set(Path.Combine(root, "Half"), "Beta_Track_Slot_2", "database", "level");
                 Set(Path.Combine(root, "Two"), "Beta_Track_Slot_3", "database", "level", "package", "scene");
                 Set(Path.Combine(root, "Two"), "Beta_Sx_Track_Slot_3", "database", "level", "package", "scene");
@@ -65,7 +67,7 @@ namespace Reflex.Port.Editor
                 Touch(Path.Combine(root, ".DS_Store")); Touch(Path.Combine(root, "__MACOSX", "Beta_Track_Slot_5.dx9.level")); Touch(Path.Combine(root, "1138-farm-14-mx", "._Beta_Nat_Track_Slot_4.dx9.level"));
                 var mods = TrackMods.Scan(root);
                 Log("found: " + string.Join(" | ", mods.Select(m => m.id + " = " + m.name + " (" + m.level + ", " + m.kind + (m.archive ? ", archive" : "") + ")")));
-                Check(mods.Count == 9, "9 entries: 7 track sets and 2 archives (got " + mods.Count + ")");
+                Check(mods.Count == 10, "10 entries: 8 track sets and 2 archives (got " + mods.Count + ")");
                 var farm = mods.FirstOrDefault(m => m.id == "1138-farm-14-mx");
                 Check(farm != null && farm.name == "Farm 14 MX" && farm.kind == "National" && farm.level == "Beta_Nat_Track_Slot_4", "the National track by its folder");
                 Check(farm != null && farm.problem != null && !farm.problem.StartsWith("missing"), "stand-in files: a read problem, not a missing file (" + farm?.problem + ")");
@@ -74,6 +76,8 @@ namespace Reflex.Port.Editor
                 Check(sr != null && pr != null && sr.level.Equals(pr.level, StringComparison.OrdinalIgnoreCase) && sr.Token != pr.Token, "two tracks of one slot: two entries, two event keys");
                 Check(pr != null && pr.name == "Practice Loop" && pr.author == "Zoë" && pr.kind == "Supercross" && pr.thumbnail != null && pr.thumbnail.EndsWith("shot.png"), "mod.ini: name, author, kind, thumbnail");
                 Check(pr != null && pr.File(".dx9.package") != null, "upper-case file names are found");
+                var wp = mods.FirstOrDefault(m => m.id == "Untamed/kittery-wp-v0");      // (phase W: mod.ini kind waypoint -> the WaypointRace activity)
+                Check(wp != null && wp.kind == TrackMod.WaypointKind && wp.kindLabel == "WAYPOINT RACE" && wp.level == "Beta_Nat_Track_Slot_1", "mod.ini kind = waypoint: a waypoint race over the slot name's kind");
                 var half = mods.FirstOrDefault(m => m.id == "Half");
                 Check(half != null && half.problem != null && half.problem.StartsWith("missing") && half.problem.Contains("Beta_Track_Slot_2.dx9.package") && half.problem.Contains(".dx9.scene"), "a set with files missing says which (" + half?.problem + ")");
                 var two = mods.Where(m => m.folder.EndsWith("Two")).ToList();

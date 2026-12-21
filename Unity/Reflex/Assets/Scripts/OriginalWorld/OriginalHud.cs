@@ -98,7 +98,9 @@ namespace Reflex.Port.OriginalWorld
             if (hide)
             {
                 if (speed == null || !speed.rect) return;
-                if (!speedometerGroup) speedometerGroup = speed.rect.GetComponent<CanvasGroup>() ?? speed.rect.gameObject.AddComponent<CanvasGroup>();
+                // (not GetComponent ?? AddComponent: in the editor a missing built-in component comes back as Unity's fake null, which ?? keeps,
+                // so the group was never added and every frame threw MissingComponentException)
+                if (!speedometerGroup && !speed.rect.TryGetComponent(out speedometerGroup)) speedometerGroup = speed.rect.gameObject.AddComponent<CanvasGroup>();
                 if (!speedometerLeased) { speedometerPreviousAlpha = speedometerGroup.alpha; speedometerLeased = true; }
                 speedometerGroup.alpha = 0f;
             }
@@ -113,8 +115,9 @@ namespace Reflex.Port.OriginalWorld
 
         public bool Built => built;
         /// HUD STYLE MODERN (the client's HUD instead: Reflex.Port.Hud.ReflexModernHud, for the modes it covers; a mode it does not cover keeps this
-        /// one) or H (the HUD hidden) keep this one off.
-        public static bool ClientHides => Reflex.Port.Options.ReflexSettings.HudHidden || (Reflex.Port.Options.ReflexSettings.HudStyle == Reflex.Port.Options.HudStyle.Modern && Reflex.Port.Hud.ReflexModernHud.CoversMode);
+        /// one) or H (the HUD hidden) keep this one off. SPLIT SCREEN (w-split): both riders have the MODERN HUD whatever the style (this one
+        /// cannot be made twice nor kept to a half).
+        public static bool ClientHides => Reflex.Port.Options.ReflexSettings.HudHidden || Reflex.Port.RxCore.RxSplitScreen.Active || (Reflex.Port.Options.ReflexSettings.HudStyle == Reflex.Port.Options.HudStyle.Modern && Reflex.Port.Hud.ReflexModernHud.CoversMode);
         public Canvas Canvas => canvas;
         public OriginalUiTree Tree => tree;
 
@@ -178,10 +181,11 @@ namespace Reflex.Port.OriginalWorld
             tree.Play("HUDIntro");
         }
 
-        // The post-race pages (race state Post): opened with the local player's row, closed when the event restarts.
+        // The post-race pages (race state Post): opened with the local player's row, closed when the event restarts. (waypoint-practice: none; a
+        // practice run ends on OwnWaypointFinish, which holds the world before Post)
         void TickPost(float dt, bool inPost, ReflexRaceState race, ReflexHudState hud, bool haveHud)
         {
-            if (TryGetComponent<OriginalWorldRuntime>(out var owner) && (owner.OwnResultsPresentation || owner.OwnedCareerActive || Reflex.Port.OpenFrontEnd.ChampWeekendFlow.CardUp(owner)))
+            if (TryGetComponent<OriginalWorldRuntime>(out var owner) && (owner.OwnResultsPresentation || owner.OwnedCareerActive || owner.IsWaypointPractice ||Reflex.Port.OpenFrontEnd.ChampWeekendFlow.CardUp(owner)))
             {
                 if (post != null && post.IsOpen) post.Close();
                 return;
@@ -369,7 +373,7 @@ namespace Reflex.Port.OriginalWorld
             }
 
             // white flag on the last lap (OneLapLeft) until the finish (EndOfRace)
-            bool lastLap = timedLaps.timed ? timedLaps.finalLap : race.state == 2 && race.laps_completed == race.num_laps - 1;
+            bool lastLap = timedLaps.timed ? timedLaps.finalLap : race.state == 2 && !waypoint && race.laps_completed == race.num_laps - 1;   // (a waypoint race is one run: no FINAL LAP at its start)
             if (finalLap != null && lastLap != finalLap.rect.gameObject.activeSelf) { OriginalUiTree.SetVisible(finalLap, lastLap); if (lastLap) tree.Play("FlagIn", flag); }
             lastLaps = race.laps_completed;
 

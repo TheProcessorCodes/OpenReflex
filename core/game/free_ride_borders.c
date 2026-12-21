@@ -1,10 +1,14 @@
 /* free_ride_borders.c -- PORT ADDITION (not original game code): FREE RIDE WITHOUT BORDERS (free_ride_borders.h). */
 #include "free_ride_borders.h"
+#include "map_scale.h"
 
 uint32_t rx_frb_mode_value;
 rx_frb_stats rx_frb_stats_value;
 
 void rx_frb_set(uint32_t mode) { rx_frb_mode_value = mode == RX_FREE_RIDE_BORDERS_OPEN ? 1u : 0u; }
+
+/* FREE RIDE TRACK BOUNDARY (map_scale.h rx_ms_track_boundary): a mounted custom track's own cannonball band is never skipped */
+uint32_t rx_frb_cannonball_for(rx_addr player) { return rx_frb_for(player) && !rx_ms_track_boundary() ? 1u : 0u; }
 
 /* the player's activity (+0x94): MXActivityFreeRide is type 8 (+0x23c); mode 4 (+0x238) is the UI world's (UI_Compound: MotoSkills, the
  * garage's test ride). +0x10: 0 human, 1 computer. Read only. */

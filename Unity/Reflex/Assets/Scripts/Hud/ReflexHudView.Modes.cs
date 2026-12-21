@@ -134,49 +134,76 @@ namespace Reflex.Port.Hud
         }
 
         // ------------------------------------------------------------------------------------------------ Waypoint
-        const float WaypointW = 520f, WaypointH = 112f;
-        Text wpPassedLabel, wpPassed, wpRemainLabel, wpRemain; HudRect wpFill; HudGroup gWaypoint; HudFlash wpFlash; float wpFrac; int cPassed = -1, cGates = -1;
+        // GATES PASSED and REMAINING: the strip at the top centre in a race; in PRACTICE a slim panel in the left column, under the position
+        const float WaypointW = 520f, WaypointH = 112f, WaypointSlimH = 88f;
+        sealed class WaypointPanel
+        {
+            public Text passedLabel, passed, remainLabel, remain; public HudRect fill; public HudGroup g; public HudFlash flash;
+            public float width, frac, dist = -1f; public bool metric; public int cPassed = -1, cGates = -1; public int small;
+        }
+        WaypointPanel wpTop, wpSlim;
+        HudGroup gWaypointSlim => wpSlim.g;
 
         void BuildWaypointStrip()
         {
+            wpTop = new WaypointPanel { width = WaypointW, small = 36 };
             var rt = Strip("Waypoint", WaypointW, WaypointH).rectTransform;
-            wpPassedLabel = Lbl(rt, "PassedLabel", ReflexHudKit.Medium, ReflexHudKit.TypeLabel, ReflexHudKit.Dim, TextAnchor.UpperLeft, TL, TL, new Vector2(Pad, -12), new Vector2(240, 28));
-            wpPassedLabel.text = "GATES PASSED";
-            wpPassed = Shade(Lbl(rt, "Passed", ReflexHudKit.NumHeavy, ReflexHudKit.TypeNumMd, ReflexHudKit.White, TextAnchor.LowerLeft, BL, BL, new Vector2(Pad, 22), new Vector2(240, 64)));
-            wpFlash = new HudFlash(wpPassed);
-            wpRemainLabel = Lbl(rt, "RemainLabel", ReflexHudKit.Medium, ReflexHudKit.TypeLabel, ReflexHudKit.Dim, TextAnchor.UpperRight, TR, TR, new Vector2(-Pad, -12), new Vector2(200, 28));
-            wpRemainLabel.text = "REMAINING";
-            wpRemain = Lbl(rt, "Remaining", ReflexHudKit.Num, ReflexHudKit.TypeNumMd - 8, ReflexHudKit.White, TextAnchor.LowerRight, BR, BR, new Vector2(-Pad, 24), new Vector2(220, 56));
+            wpTop.passedLabel = Lbl(rt, "PassedLabel", ReflexHudKit.Medium, ReflexHudKit.TypeLabel, ReflexHudKit.Dim, TextAnchor.UpperLeft, TL, TL, new Vector2(Pad, -12), new Vector2(240, 28));
+            wpTop.passedLabel.text = "GATES PASSED";
+            wpTop.passed = Shade(Lbl(rt, "Passed", ReflexHudKit.NumHeavy, ReflexHudKit.TypeNumMd, ReflexHudKit.White, TextAnchor.LowerLeft, BL, BL, new Vector2(Pad, 22), new Vector2(240, 64)));
+            wpTop.remainLabel = Lbl(rt, "RemainLabel", ReflexHudKit.Medium, ReflexHudKit.TypeLabel, ReflexHudKit.Dim, TextAnchor.UpperRight, TR, TR, new Vector2(-Pad, -12), new Vector2(200, 28));
+            wpTop.remainLabel.text = "REMAINING";
+            wpTop.remain = Lbl(rt, "Remaining", ReflexHudKit.Num, ReflexHudKit.TypeNumMd - 8, ReflexHudKit.White, TextAnchor.LowerRight, BR, BR, new Vector2(-Pad, 24), new Vector2(220, 56));
             NewBlock(rt, "Track", BL, BL, new Vector2(Pad, 14), new Vector2(WaypointW - 2 * Pad, 4), new Color(1, 1, 1, 0.16f), 2f);
-            wpFill = NewBlock(rt, "Progress", BL, BL, new Vector2(Pad, 14), new Vector2(0, 4), ReflexHudKit.Green, 2f);
-            gWaypoint = NewGroup(rt, new Vector2(0, 24));
+            wpTop.fill = NewBlock(rt, "Progress", BL, BL, new Vector2(Pad, 14), new Vector2(0, 4), ReflexHudKit.Green, 2f);
+            wpTop.flash = new HudFlash(wpTop.passed);
+            wpTop.g = NewGroup(rt, new Vector2(0, 24));
+
+            // the slim panel: the left column's width, placed by ShowAll's Stack under the position
+            wpSlim = new WaypointPanel { width = W, small = 26 };
+            rt = NewPanel(root, "WaypointSlim", TL, TL, new Vector2(ReflexHudKit.Margin, -ReflexHudKit.MarginTop), new Vector2(W, WaypointSlimH), 0f, 112f).rectTransform;
+            wpSlim.passedLabel = Lbl(rt, "PassedLabel", ReflexHudKit.Medium, ReflexHudKit.TypeLabel, ReflexHudKit.Dim, TextAnchor.UpperLeft, TL, TL, new Vector2(Pad, -8), new Vector2(150, 26));
+            wpSlim.passedLabel.text = "GATES";
+            wpSlim.passed = Shade(Lbl(rt, "Passed", ReflexHudKit.NumHeavy, ReflexHudKit.TypeSub + 4, ReflexHudKit.White, TextAnchor.LowerLeft, BL, BL, new Vector2(Pad, 16), new Vector2(150, 44)));
+            wpSlim.remainLabel = Lbl(rt, "RemainLabel", ReflexHudKit.Medium, ReflexHudKit.TypeLabel, ReflexHudKit.Dim, TextAnchor.UpperRight, TR, TR, new Vector2(-Pad, -8), new Vector2(160, 26));
+            wpSlim.remainLabel.text = "REMAINING";
+            wpSlim.remain = Lbl(rt, "Remaining", ReflexHudKit.Num, ReflexHudKit.TypeSub, ReflexHudKit.White, TextAnchor.LowerRight, BR, BR, new Vector2(-Pad, 16), new Vector2(170, 44));
+            NewBlock(rt, "Track", BL, BL, new Vector2(Pad, 10), new Vector2(W - 2 * Pad, 4), new Color(1, 1, 1, 0.16f), 2f);
+            wpSlim.fill = NewBlock(rt, "Progress", BL, BL, new Vector2(Pad, 10), new Vector2(0, 4), ReflexHudKit.Green, 2f);
+            wpSlim.flash = new HudFlash(wpSlim.passed);
+            wpSlim.g = NewGroup(rt, new Vector2(-48, 0));
         }
 
         void UpdateWaypointStrip(ReflexHudModel m, bool show)
         {
+            UpdateWaypointPanel(wpTop, m, show && !m.practice);
+            UpdateWaypointPanel(wpSlim, m, show && m.practice);
+        }
+
+        void UpdateWaypointPanel(WaypointPanel w, ReflexHudModel m, bool show)
+        {
             if (show)
             {
-                if (m.gatesPassed != cPassed || m.gateCount != cGates || !m.hasWaypoint)
+                if (m.gatesPassed != w.cPassed || m.gateCount != w.cGates || !m.hasWaypoint)
                 {
-                    if (cPassed >= 0 && m.gatesPassed > cPassed) wpFlash.Trigger(ReflexHudKit.Green, 0.12f);
-                    cPassed = m.gatesPassed; cGates = m.gateCount;
-                    wpPassed.text = m.hasWaypoint && m.gateCount > 0 ? $"{m.gatesPassed}<size=36> / {m.gateCount}</size>" : "—";
+                    if (w.cPassed >= 0 && m.gatesPassed > w.cPassed) w.flash.Trigger(ReflexHudKit.Green, 0.12f);
+                    w.cPassed = m.gatesPassed; w.cGates = m.gateCount;
+                    w.passed.text = m.hasWaypoint && m.gateCount > 0 ? $"{m.gatesPassed}<size={w.small}> / {m.gateCount}</size>" : "—";
                 }
                 float target = m.hasWaypoint && m.gateCount > 0 ? Mathf.Clamp01(m.gatesPassed / (float)m.gateCount) : 0f;
-                wpFrac = rm ? target : Mathf.Lerp(wpFrac, target, 1f - Mathf.Exp(-10f * dt));
-                wpFill.rectTransform.sizeDelta = new Vector2((WaypointW - 2 * Pad) * wpFrac, 4f);
+                w.frac = rm ? target : Mathf.Lerp(w.frac, target, 1f - Mathf.Exp(-10f * dt));
+                w.fill.rectTransform.sizeDelta = new Vector2((w.width - 2 * Pad) * w.frac, 4f);
                 bool dist = m.waypointDistanceValid;
-                wpRemainLabel.gameObject.SetActive(dist); wpRemain.gameObject.SetActive(dist);
+                w.remainLabel.gameObject.SetActive(dist); w.remain.gameObject.SetActive(dist);
                 if (dist)
                 {
                     float shown = Mathf.Round(m.routeDistance * (Options.metric ? 0.3048f : 1f));
-                    if (!Mathf.Approximately(shown, cDist) || Options.metric != cDistMetric) { cDist = shown; cDistMetric = Options.metric; wpRemain.text = WaypointHudText.Distance(m.routeDistance, Options.metric); }
+                    if (!Mathf.Approximately(shown, w.dist) || Options.metric != w.metric) { w.dist = shown; w.metric = Options.metric; w.remain.text = WaypointHudText.Distance(m.routeDistance, Options.metric); }
                 }
             }
-            gWaypoint.Set(show, dt, rm);
-            wpFlash.Tick(dt, rm);
+            w.g.Set(show, dt, rm);
+            w.flash.Tick(dt, rm);
         }
-        float cDist = -1f; bool cDistMetric;
 
         // ------------------------------------------------------------------------------------------------ Free Ride challenges
         const float ChallengeW = 560f, ChallengeH = 112f;
@@ -365,8 +392,10 @@ namespace Reflex.Port.Hud
         {
             if (show)
             {
-                // under the Waypoint strip, at the top for a Free Ride
+                // under the Waypoint strip, at the top for a Free Ride; in a waypoint PRACTICE (the strip is in the left column) at the top
                 float y = m.mode == HudMode.Waypoint ? -(ReflexHudKit.MarginTop + WaypointH + ReflexHudKit.G) : -ReflexHudKit.MarginTop;
+                if (m.mode == HudMode.Waypoint && m.practice)
+                    y = -ReflexHudKit.MarginTop;
                 gCompass.SetBase(new Vector2(0, y));
                 compassHeading = m.heading;
                 if (Mathf.Abs(Mathf.DeltaAngle(compassHeading, drawnHeading)) > 0.2f) { drawnHeading = compassHeading; compassTicks.SetVerticesDirty(); }

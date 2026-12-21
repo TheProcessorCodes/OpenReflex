@@ -109,11 +109,12 @@ namespace Reflex.Port.Content
             /// The front end's own world (MXRegistry UISceneName), where the test drive runs (MXActivityFreeRide).
             public const string Level = "UI_Compound";
 
-            /// GarageHUB:OnStartPressed: a test drive of the profile's equipped vehicle from the current save.
-            public static Run Begin()
+            /// GarageHUB:OnStartPressed: a test drive of the profile's equipped vehicle from the current save. eventOf: the ride's event by the
+            /// save stamp (null: EventOf, the UI world; the load arena's LOADING COMPOUND UNTAMED gives a Free Ride of a custom track instead).
+            public static Run Begin(Func<string, ReflexEvents.Event> eventOf = null)
             {
                 string stamp = ReflexProfile.SaveStamp();
-                Current = new Run { stamp = stamp, ev = EventOf(stamp) };
+                Current = new Run { stamp = stamp, ev = (eventOf ?? EventOf)(stamp) };
                 Debug.Log("[Garage] test drive of the equipped vehicle, save " + stamp);
                 return Current;
             }

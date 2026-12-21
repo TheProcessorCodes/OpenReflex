@@ -115,7 +115,7 @@ grep -q '^Name .*rxcore\.dll$' "$OUT/pe.txt" || { echo 'rxcore.dll export direct
 grep -q '\.rxdata' "$OUT/sections.txt" # .rxbss is optional (MinGW may put zeros in .data$*)
 if grep -Ei '(libgcc|libstdc|winpthread|zlib|reflexworld|capstone)' "$OUT/imports.txt";then echo 'unexpected non-system dependency' >&2;exit 1;fi
 # every imported function, "DLL function" per line
-awk '/DLL Name:/{d=$3;next} /vma:.*Member-Name/{on=1;next} on&&NF==0{on=0} on&&NF>=4{print d, $4}' "$OUT/pe.txt" | sort >"$OUT/import_functions.txt"
+awk '/DLL Name:/{d=$3;next} /vma:.*Member-Name/{on=1;next} on&&NF==0{on=0} on&&NF>=3{print d, $NF}' "$OUT/pe.txt" | sort >"$OUT/import_functions.txt"
 [ -s "$OUT/import_functions.txt" ] || { echo 'could not read the import functions (pe.txt format?)' >&2;exit 1; }
 for name in "${FORBIDDEN_IMPORTS[@]}";do
  if awk -v n="$name" '$2==n{found=1}END{exit !found}' "$OUT/import_functions.txt";then echo "forbidden import $name in rxcore.dll (winpthreads or similar is back)" >&2;exit 1;fi

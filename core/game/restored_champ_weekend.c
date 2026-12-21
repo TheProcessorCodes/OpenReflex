@@ -23,6 +23,9 @@
 #include "rx_champ_weekend.h"   /* RX_CHAMP_TIMED_LAPS */
 #include <string.h>
 #include "race_champ.h"
+#include "../src/fmt_modtrack.h"   /* fmt_modtrack_kit (START BOARD) */
+#include "crt.h"
+#include "phys_vec.h"
 #include "race_extern.h"
 #include "build_activity.h"
 #include "build_activity_util.h"
@@ -38,6 +41,7 @@
 #define RESTORED_FMX_VF5    0xeffe0060u   /* the Freestyle practice / main event's slot 5: the area's subscene, then the class's vf5 */
 #define RESTORED_TIMED_VF42 0xeffe0040u   /* TIMED RACES: the race classes' slot 42: the clock, then the class's end-of-race check */
 #define RESTORED_TIMED_VF61 0xeffe0050u   /* TIMED RACES: the race classes' slot 61: finished at the laps, or crossed after the flag */
+#define RESTORED_START_VF38 0xeffe0070u   /* START BOARD: the gate classes' slot 38: the class's Countdown enter, then the board's time */
 
 /* the championship race classes' vtables (race_champ.h) */
 #define VT_INTRO    0x00943654u
@@ -210,10 +214,37 @@ static void timed_capture(rx_addr act) {
     }
 }
 
+/* (the owner's rule of 2026-12-08) PRACTICE's hold after the clock: the session's fastest lap + 20 s (a timed lap: the drivers' best
+ * D+0x10c4; none yet: the fastest completed lap, the race clock over the laps; no lap at all: 2 minutes) */
+static float practice_hold(rx_addr act, float clock) {
+    const int32_t n = timed_drivers(act);
+    float best = 0.0f, avg = 0.0f;
+    for (int32_t i = 0; i < n; i++) {
+        const rx_addr d = timed_driver(act, i);
+        if (!d) continue;
+        const float b = F32(d, 0x10c4);
+        if (b > 0.0f && b < 1.0e30f && (best <= 0.0f || b < best)) best = b;
+        const int32_t laps = timed_laps(d);
+        if (laps > 0) { const float a = clock / (float)laps; if (avg <= 0.0f || a < avg) avg = a; }
+    }
+    const float lap = best > 0.0f ? best : avg > 0.0f ? avg : 120.0f;
+    return lap + 20.0f;
+}
+
 /* the clock (every InProgress frame, before the class's end-of-race check) */
 static void timed_tick(rx_addr act) {
     if (!timed.on || I32(act, 0x21c) != 2) return;
     const float clock = F32(act, 0x294);
+    if (!timed.expired && clock >= timed.seconds && timed_class(act) == 0) {
+        /* (PORT ADDITION, the owner's rule of 2026-12-08) PRACTICE: no lap total and no leader: the clock's end is the flag for every
+         * rider at once: each finishes the lap it is on (its next crossing of the line), the lap total stays as it was. The hold: the
+         * session's fastest lap + 20 s (practice_hold); a rider still on track then is left to the class's check. */
+        const int32_t n = timed_drivers(act);
+        for (int32_t i = 0; i < n; i++) timed.laps_at_flag[i] = timed_laps(timed_driver(act, i));
+        timed.expired = 1; timed.flag = 1;
+        timed.expired_at = clock; timed.flag_at = clock;
+        timed.hold_until = clock + practice_hold(act, clock);
+    }
     if (!timed.expired && clock >= timed.seconds) {
         const rx_addr leader = U32(act, 0x2d0);
         const int32_t laps = timed_laps(leader);
@@ -243,19 +274,35 @@ static void restored_timed_vf42(rx_addr act) {
     timed_tick(act);
     const int c = timed_class(act);
     if (c < 0) act_unreached(RESTORED_TIMED_VF42, "restored champ: timed vf42 on an unpatched class");
-    /* after the flag every rider finishes at its next crossing: the original's check would end the race as soon as the humans are
-     * done (projecting the AI still on track), so until every driver is finished (or the hold runs out) the finished ones are marked
-     * here as the check marks them (+0x70 from slot 61) and the check itself waits */
+    /* after the flag every rider finishes at its next crossing: until every HUMAN is finished (or the hold runs out) the finished ones
+     * are marked here as the check marks them (+0x70 from slot 61) and the check itself waits; then the check ends the race as the
+     * original's does (the computer riders still on track auto-finished) */
     if (timed.flag && I32(act, 0x21c) == 2 && F32(act, 0x294) < timed.hold_until) {
         const int32_t n = timed_drivers(act);
-        int all = 1;
+        int humans_on_track = 0;
         for (int32_t i = 0; i < n; i++) {
             const rx_addr d = timed_driver(act, i);
             if (!d || I32(d, 0x70) != 0) continue;
-            if (restored_timed_vf61(act, (uint32_t)i)) SU32(d, 0x70, 1); else all = 0;
+            const rx_addr P = U32(d, 0x74);
+            if (restored_timed_vf61(act, (uint32_t)i)) SU32(d, 0x70, 1);
+            else if (P && U32(P, 0x10) == 0) humans_on_track++;
         }
         timed_capture(act);
-        if (!all) return;
+        /* (the owner's rule of 2026-12-08) only the humans are waited for: once every human crossed, the class's check ends the race as
+         * the original does, the computer riders still on track placed behind with their projected gaps (00566ee0) */
+        if (humans_on_track) return;
+    } else if (timed.flag && I32(act, 0x21c) == 2) {
+        /* (the owner's rule of 2026-12-08) the hold ran out: a human still on track (stopped, parked, never coming back to the line) is
+         * finished now with the laps it has (behind every rider who crossed), so nobody keeps the stage open; the class's check then
+         * ends it as the original's does */
+        const int32_t n = timed_drivers(act);
+        for (int32_t i = 0; i < n; i++) {
+            const rx_addr d = timed_driver(act, i);
+            if (!d || I32(d, 0x70) != 0) continue;
+            const rx_addr P = U32(d, 0x74);
+            if (P && U32(P, 0x10) == 0) SU32(d, 0x70, 1);
+        }
+        timed_capture(act);
     }
     race_thiscall(timed.classes[c].vf42, act, 0, 0, 0, 0, 0);
     if (timed.on) timed_capture(act);   /* (the check marks the drivers it finished: the last InProgress frame's too) */
@@ -271,7 +318,10 @@ static uint32_t restored_timed_vf61(rx_addr act, uint32_t index) {
     if (f) { RACE_FRAME_PLAIN(F, 0, 2); RACE_CORE_CALL(1, done = f(act, index)); RACE_FRAME_END(F); }
     else done = race_thiscall(timed.classes[c].vf61, act, 1, index, 0, 0, 0);
     if (done || !timed.flag || (int32_t)index >= timed_drivers(act)) return done;
-    return timed_laps(timed_driver(act, (int32_t)index)) > timed.laps_at_flag[index];
+    const rx_addr d = timed_driver(act, (int32_t)index);
+    /* (a rider finished by this file after the flag without a crossing: the hold's end, a SPAWN MARKER in practice) */
+    if (d && I32(d, 0x70) != 0 && timed.finished[index]) return 1;
+    return timed_laps(d) > timed.laps_at_flag[index];
 }
 RX_FUNCTION(RESTORED_TIMED_VF61, restored_timed_vf61)
 
@@ -301,10 +351,49 @@ int rx_restored_champ_timed_state(rx_addr act, struct rx_restored_champ_clock* o
     memset(out, 0, sizeof *out);
     if (!timed.on) return 0;
     out->seconds = timed.seconds; out->extra = timed.extra; out->expired = timed.expired; out->flag = timed.flag;
-    out->expired_at = timed.expired_at; out->flag_at = timed.flag_at;
+    out->expired_at = timed.expired_at; out->flag_at = timed.flag_at; out->hold_until = timed.flag ? timed.hold_until : 0.0f;
     if (act) { out->elapsed = I32(act, 0x21c) >= 2 ? F32(act, 0x294) : 0.0f; out->num_laps = I32(act, 0xff070); }
     return 1;
 }
+
+/* ---- START BOARD (PORT ADDITION: not original logic) -----------------------------------------------------------------------------
+ * A National / Supercross race starts on the start board: MXActivityRace::vf38 (00565040) draws the board's time (+0x4f4) at the
+ * Countdown enter and MXActivityRace::vf26 (005651b0) holds the Countdown until the board is gone and that time ran out; the riders
+ * rev at the gate meanwhile. The championship heat / main event / LCQ classes enter the Countdown through MXActivityRaceStub::vf38
+ * alone (0057dff0 is a jump to 00568340) and count the activity's own 5 s: the console's series sequence started them otherwise.
+ * Run as a stage here (the weekend's: w-champweekend) that left the board undrawn (its time ran below 0
+ * from the first frame), a fixed 5 s to the start with the vehicles held (no throttle, both brakes), the gate dropping with no
+ * board: the player reports of 2026-11-17 / 22. The stage's classes get the race's two slots: their own Countdown enter, then the
+ * board's time as 00565040 draws it, and the race's Countdown. The practice keeps its own (no gate
+ * start). Only this session's image is patched. */
+static const uint32_t start_vt[3] = {VT_HEAT, VT_MAIN, VT_LCQ};
+static rx_addr start_vf38[3];   /* the classes' own slot 38, read before the patch */
+static void restored_start_vf38(rx_addr act, uint32_t old_state) {
+    const rx_addr vt = U32(act, 0);
+    int c = -1;
+    for (int i = 0; i < 3; i++) if (start_vt[i] == vt) c = i;
+    if (c < 0 || start_vf38[c] == 0 || start_vf38[c] == RESTORED_START_VF38) act_unreached(RESTORED_START_VF38, "restored champ: start vf38 on an unpatched class");
+    race_thiscall(start_vf38[c], act, 1, old_state, 0, 0, 0);
+    /* the riders' controls at the gate: MXActivityRaceStub::vf38 gives them back (005695b0: the vehicles' poses, the throttle / brake
+     * key map groups enabled again after Activity::vf38 disabled them) for the event kinds 0 / 1 only (National, Supercross); the
+     * championship kinds (0x22 ..) stayed disabled until InProgress: no revving at the gate */
+    { const uint32_t kind = U32(act, 0x23c); if (kind != 0 && kind != 1) race_thiscall(0x005695b0u, act, 1, act, 0, 0, 0); }
+    const rx_addr board = U32(act, 0x2cc);
+    if (board != 0) {   /* as 00565040: rand() * (1 / 32768) * 6 + 3 s */
+        const float r = (float)crt_rand();
+        const float drawn = phys_add(phys_mul(phys_mul(r, 3.0518509447574615e-05f), 6.0f), 3.0f);
+        SF32(board, 0x4f4, drawn);
+        /* The board counts that time down in its job states 0 / 4 only (anim_ik_ent.c), and the race intro puts it there: step 6
+         * shows it at B, the intro's end sets its move state 4 (walking off, the timer running). A skipped intro goes to step 6 for
+         * the event kinds 0 / 1 alone (RaceIntroScenario::vf4, 00749780): under a championship kind it ends at once, the board left
+         * waiting at B (job state 2 from step 1), where it counts nothing and the Countdown never ended (the online timed races of
+         * 1.5.0, whose intro every rider's game skips: no gate drop, player reports 2026-11-26). The Countdown enter does the
+         * intro end's step itself when the board is anywhere else. An imported level's gate kit walks its own board (race_activity.c). */
+        const uint32_t move = U32(board, 0x484), at = move != 5 ? move : U32(board, 0x480);   /* (a move state not 5 is the next job state) */
+        if (at != 0 && at != 4 && !fmt_modtrack_kit()) SU32(board, 0x484, 4);
+    }
+}
+RX_FUNCTION(RESTORED_START_VF38, restored_start_vf38)
 
 int rx_restored_champ_apply(uint32_t base_type, uint32_t type, int32_t laps, const int32_t* in_field, const int32_t* zone, uint32_t rows) {
     int32_t row;
@@ -326,6 +415,14 @@ int rx_restored_champ_apply(uint32_t base_type, uint32_t type, int32_t laps, con
     }
     static const uint32_t race_vt[5] = {VT_INTRO, VT_PRACTICE, VT_HEAT, VT_MAIN, VT_LCQ};
     for (int i = 0; i < 5; i++) SU32(race_vt[i], 0x14, RESTORED_RACE_VF5);
+    /* (PORT ADDITION) the PRACTICE stage starts as PRACTICE does (practice.h rx_practice_champ_stage): the race's Countdown, whose
+     * PRACTICE branch counts nothing and keeps the board hidden (rx_race_countdown) */
+    SU32(VT_PRACTICE, 26u * 4u, 0x005651b0u);
+    for (int i = 0; i < 3; i++) {   /* START BOARD (above): the gate classes' Countdown enter and Countdown */
+        const rx_addr own = U32(start_vt[i], 38u * 4u);
+        if (own != RESTORED_START_VF38) { start_vf38[i] = own; SU32(start_vt[i], 38u * 4u, RESTORED_START_VF38); }
+        SU32(start_vt[i], 26u * 4u, 0x005651b0u);   /* MXActivityRace::vf26 (rx_race_countdown) */
+    }
     SU32(VT_INTRO, 0x94, RESTORED_INTRO_VF37);
     SU32(VT_WP_INTRO, 0x94, RESTORED_INTRO_VF37);   /* the waypoint intro's slot 37 is the same Activity::vf37 (0057e900) */
     SU32(VT_FMX_INTRO, 0x94, RESTORED_INTRO_VF37);  /* and the Freestyle intro's (MXActivityFreestyleChampIntro, 0057e900) */
@@ -366,3 +463,16 @@ int32_t rx_restored_champ_base_type(int32_t type) {
     }
 }
 
+int rx_restored_champ_timed_flagged(void) { return timed.on && timed.flag; }
+
+int rx_restored_champ_timed_end_driver(rx_addr act, rx_addr driver) {
+    if (!timed.on || !timed.flag || !act || !driver || I32(act, 0x21c) != 2) return 0;
+    const int32_t n = timed_drivers(act);
+    for (int32_t i = 0; i < n; i++)
+        if (timed_driver(act, i) == driver) {
+            SU32(driver, 0x70, 1);
+            if (!timed.finished[i]) { timed.finished[i] = 1; timed.finish_laps[i] = timed_laps(driver); }
+            return 1;
+        }
+    return 0;
+}

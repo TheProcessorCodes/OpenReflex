@@ -26,6 +26,9 @@ namespace Reflex.Port.Content
         static readonly object s_lock = new object();
         static int s_generation = int.MinValue;
         static bool s_stale = true;
+        // what the last scans read (KitPacks.ScanCache): a rescan reads again only the packs whose folder changed
+        static readonly ScanCache s_reuse = new ScanCache();
+        static (string key, KitPack pack) s_geico;
 
         /// Bumped by a rescan and by every choice (the garage's preview keys).
         public static int Version { get; private set; }
@@ -64,42 +67,82 @@ namespace Reflex.Port.Content
         static void Rescan()
         {
             s_generation = TrackArchives.Generation; s_stale = false;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            s_reuse.BeginScan();
             var problems = new List<Problem>(); var packs = new List<KitPack>(); s_installing.Clear();
             Log = Debug.Log; Warn = Debug.LogWarning; TrackArchives.Log = Debug.Log;
             try
             {   // the game's own GEICO kits (KitPacks.Geico.cs): in every install, named by no table of it
                 string dbDir = ReflexInstall.Dir != null ? ReflexInstall.DatabaseDir : null;
                 bool extracted = dbDir != null && File.Exists(Path.Combine(Path.GetDirectoryName(dbDir), ReflexAssetImport.ExtractedMarker));
-                var geico = dbDir == null ? null : Geico(dbDir, extracted, ReflexEvents.Tables, problems);
+                var geico = dbDir == null ? null : GeicoReused(dbDir, extracted, problems);
                 if (geico != null) packs.Add(geico);
             }
             catch (Exception e) { problems.Add(new Problem { where = GeicoPackId, why = "not read (" + e.Message + ")" }); }
             foreach (var root in Roots())
             {
-                try { packs.AddRange(Scan(root, problems, a => Archive(a, root))); }
+                // (a .rxmod that is not a kit pack is a bike, skin, parts or rider gear mod: read where it lies, MODS ANYWHERE, never a problem here)
+                try { packs.AddRange(Scan(root, problems, a => TrackArchives.Sniff(a) == TrackArchives.Kind.RxMod && !TrackArchives.IsKitRxMod(a) ? null : Archive(a, root), reuse: s_reuse)); }
                 catch (Exception e) { problems.Add(new Problem { where = root, why = "not scanned (" + e.Message + ")" }); }
             }
+            try
+            {   // MODS ANYWHERE (ReflexMods.cs): the packs in the rest of Mods (a folder with an MXTables_* database, a kit pack .rxmod), found
+                // by what they are. What does not load there is logged, not listed: it may be another kind of mod.
+                string modsRoot = ReflexMods.ModsRoot;
+                if (modsRoot != null && Directory.Exists(modsRoot))
+                {
+                    var homes = Roots().ToList(); var elsewhere = new List<Problem>();
+                    packs.AddRange(Scan(modsRoot, elsewhere, a => TrackArchives.IsKitRxMod(a) ? Archive(a, modsRoot) : null, d => homes.Any(h => ReflexMods.SameFolder(h, d)), ReflexMods.OutsideMark, s_reuse));
+                    foreach (var p in elsewhere) Debug.Log("[KitPacks] outside Mods/Gear, not loaded: " + p);
+                }
+            }
+            catch (Exception e) { Debug.LogWarning("[KitPacks] the rest of Mods was not scanned: " + e.Message); }
             // (a pack put into the game's Database folder the original way is merged into the game's tables as the original game merges it - the
             // core reads it there too, so both keep its ids; ReflexEvents.Tables keeps one row per id. KitPacks.ScanInstall reads one as a pack: tests.)
             if (ReflexMods.ClientRoot == null) s_stale = true;   // (asked before the client root was known: again on the next use)
             var old = s_catalog;
             var c = Build(packs, problems);
+            var gone = s_reuse.EndScan();
             if (old != null)
-            {   // a pack that is still there keeps its open install (the models built from it read on); the others are closed
+            {   // a pack that is still there keeps its open install (the models built from it read on); the others are closed (a pack the scan
+                // took again from s_reuse is the old one itself)
                 foreach (var p in c.packs)
                 {
                     var o = old.packs.FirstOrDefault(x => x.hash == p.hash);
-                    if (o != null && o.install != null) { p.install.Close(); p.install = o.install; }
+                    if (o != null && o.install != null && !ReferenceEquals(p.install, o.install)) { p.install.Close(); p.install = o.install; }
                 }
-                foreach (var o in old.packs) if (!c.packs.Any(p => ReferenceEquals(p.install, o.install))) o.install?.Close();
+                gone.AddRange(old.packs);
             }
+            // (closing only lets go of the files: a reused pack's install opens them again when it reads)
+            foreach (var o in gone.Distinct()) if (o.install != null && !c.packs.Any(p => ReferenceEquals(p.install, o.install))) o.install.Close();
             s_catalog = c; Active = c; s_problems = problems;
             Rfx.Install.ModRouter = BikeMods.InstallOf;
             Version++;
             foreach (var p in c.packs) Debug.Log("[KitPacks] " + Describe(p) + " in " + p.folder);
             foreach (var p in problems) Debug.LogWarning("[KitPacks] NOT LOADED " + p);
             if (c.packs.Count > 0 || problems.Count > 0) Debug.Log("[KitPacks] " + c.packs.Count + " packs (" + c.byId.Count + " pieces: " + c.byId.Values.Count(i => !i.bike) + " rider gear, "
-                + c.byId.Values.Count(i => i.bike) + " vehicle parts), " + problems.Count + " problems; " + s_installing.Count + " archives installing");
+                + c.byId.Values.Count(i => i.bike) + " vehicle parts), " + problems.Count + " problems; " + s_installing.Count + " archives installing; scanned in "
+                + watch.ElapsedMilliseconds + " ms (" + s_reuse.Read + " packs read, " + s_reuse.Reused + " unchanged)");
+        }
+
+        /// The built-in GEICO pack (KitPacks.Geico.cs), read again only when its databases or the game's tables changed (it reads both kit databases whole).
+        static KitPack GeicoReused(string dbDir, bool extracted, List<Problem> problems)
+        {
+            var tables = ReflexEvents.Tables;
+            var sb = new System.Text.StringBuilder(dbDir).Append('|').Append(extracted).Append('|').Append(tables == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(tables));
+            foreach (var (db, _, _) in GeicoSources)
+                foreach (string n in new[] { db, "HR_" + db })
+                    foreach (string ext in new[] { ".dx9.database", ".dx9.package" })
+                    {
+                        var fi = new FileInfo(Path.Combine(dbDir, n + ext));
+                        sb.Append('|').Append(fi.Exists ? fi.Length + ":" + fi.LastWriteTimeUtc.Ticks : "-");
+                    }
+            string key = sb.ToString();
+            if (s_geico.key == key) return s_geico.pack;
+            var p = Geico(dbDir, extracted, tables, problems);
+            // (a GEICO problem is listed when it is read; it is not read again until something changes)
+            s_geico = (problems.Any(x => x.where != null && x.where.StartsWith(dbDir, StringComparison.OrdinalIgnoreCase)) ? null : key, p);
+            return p;
         }
 
         /// An archive found in a Mods folder: installed into a folder of its own next to it (TrackArchives, one at a time on a worker); its state.
@@ -162,13 +205,16 @@ namespace Reflex.Port.Content
             var chosen = ChosenGear();
             return chosen.Count == 0 ? stock : WithGear(stock, chosen, id => t.Int("RiderGear", "RiderGearTypeId", t.Find("RiderGear", "RiderGearId", id)));
         }
-        public static int[] PartIds(ReflexGameTables t, int model, int[] stock)
+        /// tokens: the pieces a B.R.A.A.P. roster rider wears (KitItem.Token; null: the player's own choices).
+        public static int[] PartIds(ReflexGameTables t, int model, int[] stock, string[] tokens = null)
         {
-            var chosen = ChosenParts(model);
+            var chosen = tokens == null ? ChosenParts(model) : tokens.Select(FromToken).Where(i => i != null && i.bike && i.models.Contains(model)).ToList();
             var ids = stock;
             foreach (var it in chosen) ids = WithPart(ids, it, id => t.Int("VehiclePart", "VehiclePartTypeId", t.Find("VehiclePart", "VehiclePartId", id)));
             return ids;
         }
+        /// A well-formed token ("g:" / "k:", 12 hex, a row id): what a B.R.A.A.P. roster keeps of a piece.
+        public static bool IsToken(string s) => s != null && s.Length <= 40 && System.Text.RegularExpressions.Regex.IsMatch(s, "^[gk]:[0-9a-f]{12}:-?[0-9]{1,9}$");
 
     }
 }

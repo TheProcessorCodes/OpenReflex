@@ -4,6 +4,7 @@
  * +0x240, gain +0xbc, row stride +0x44bc, cells +0x44c8 / +0x44cc, world size +0x44d0 / +0x44d4, normal y +0x44ec). LTCG register
  * conventions: see each function and oracle/phys_terrain.cpp. */
 #include "phys_terrain.h"
+#include "track_wear.h"
 #include "phys_coll_terrain.h"
 #include "phys_mech.h"
 #include "phys_quat.h"
@@ -342,6 +343,13 @@ rx_addr phys_patch_add_stamp(rx_addr set, rx_addr p0, rx_addr p1, float depth0, 
                              uint32_t* edx) {
     const uint32_t patch_off = U32(set, 0x18) * 0x208u;
     if (U32(set + patch_off, 0x230) >= 0x40) return patch_off;
+    {   /* PORT ADDITION (TRACK WEAR, game/track_wear.h): EROSION scales the stamp's depth; 0 queues no stamp; 1 is the original */
+        const float wear = rx_track_erosion();
+        if (wear != 1.0f) {
+            if (!(wear > 0.0f)) return patch_off;
+            depth0 *= wear; depth1 *= wear;
+        }
+    }
     const rx_addr sp0 = rx_sp(), L = ((sp0 - 4) & ~15u) - 0x78 - 8;
     rx_set_sp(L);
     const rx_addr axis = L + 0x10, dir = L + 0x20, mid = L + 0x30;

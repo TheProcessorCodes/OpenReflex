@@ -4,7 +4,8 @@
 // The HDRI keeps the level's look: it is turned so that its sun stands at the level's sun azimuth, its sun is clamped away (the level's
 // own sun billboard / glow stays the sun), and its low frequencies are pulled towards the ORIGINAL sky's (a 128 x 64 lat-long image of
 // the original dome, "Unwrap" pass): colour = hdri * lerp(exposure * tint, original_low / hdri_low, keep). Near the horizon the original
-// sky image itself is kept (painted backdrops, the haze the fog was authored against).
+// sky image itself is kept (painted backdrops, the haze the fog was authored against). A profile may keep the original sky everywhere
+// (HDRI mix 0: an Untamed free ride world's own panorama), at a gain (_SkyOrigGain).
 // Passes: 0 EnhancedSky (drawn on the dome instead of Reflex/Original Sky, same states), 1 Unwrap (dome -> lat-long of the original
 // sky, alpha 2 + dir.y marks coverage and orientation), 2 Prepare (equirect HDRI -> clamped RT; or a mip of it), 3 Probe (the final sky
 // by direction as a lat-long, below the horizon the level's own reflection map: for the ambient SH and the reflection cube).
@@ -29,6 +30,7 @@ Shader "Reflex/Enhanced Sky"
         _SkyPrep("Prepare: x clamp luminance, y source lod", Vector) = (1000000, 0, 0, 0)
         _SkyDetail("x: cloud contrast around the low frequencies, y: saturation", Vector) = (0.8, 0.9, 0, 0)
         _SkySunDir("The sky's sun (the original sky's painted sun, else the level's light)", Vector) = (0, 1, 0, 0)
+        _SkyOrigGain("rgb: gain on the original sky (1: as the original draws it)", Vector) = (1, 1, 1, 0)
     }
     HLSLINCLUDE
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
@@ -37,7 +39,7 @@ Shader "Reflex/Enhanced Sky"
     CBUFFER_START(UnityPerMaterial)
         float _Bracket;
         float4 _SkySaturationScale, _SkySaturationBias, _SkyLuminance;
-        float4 _SkyRot, _SkyGrade, _SkyHorizon, _SkyGlow, _SkyPrep, _SkyDetail, _SkySunDir;
+        float4 _SkyRot, _SkyGrade, _SkyHorizon, _SkyGlow, _SkyPrep, _SkyDetail, _SkySunDir, _SkyOrigGain;
     CBUFFER_END
     TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
     TEXTURE2D(_SatMap); SAMPLER(sampler_SatMap);
@@ -67,6 +69,7 @@ Shader "Reflex/Enhanced Sky"
     // the enhanced sky in direction d; orig = the original sky there (full detail on the dome, the low-res image when probing)
     float3 EnhancedSky(float3 d, float3 orig)
     {
+        orig *= _SkyOrigGain.rgb;   // an Untamed free ride world draws its own sky at Untamed's sky program's brightness (ReflexEnhancedSky.Profile.ownSky)
         float2 ll = LatLong(d);
         float2 uv = float2(frac(ll.x + _SkyRot.x), ll.y);
         float3 hdri = SAMPLE_TEXTURE2D_LOD(_SkyHdri, sampler_SkyHdri, uv, 0).rgb;

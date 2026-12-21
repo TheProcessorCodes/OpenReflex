@@ -27,6 +27,7 @@ namespace Reflex.Port.Content
             // the packed library (Assets.rxdata, Tracks/<level>.rxtrack: RxFiles) is read by the core library: loaded on first use, from
             // any thread (the paths are taken here, on the main thread)
             RxFiles.Log = s => Debug.Log(s);
+            LibraryFiles.Log = s => Debug.Log(s);   // (an import replacing a file that is open: who held it, a game closed)
             string dataPath = Application.dataPath; bool editor = Application.isEditor;
             RxFiles.EnsureCore = () =>
             {

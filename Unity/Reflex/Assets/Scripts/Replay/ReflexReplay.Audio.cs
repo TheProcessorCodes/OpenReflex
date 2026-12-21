@@ -3,7 +3,9 @@
 // Recording. Every sound command of the world goes through OriginalAudio (OriginalAudio.CommandIssued): the game's own FMOD event
 // commands (the gate drop, the finish, the announcer, the crowd's reactions ...) and the host's sound layer (the original engines of every
 // rider, OriginalEngineAudio; the drive-on, landing, collision and foley sounds, OriginalGameSound; the level's crowd emitters and
-// ambience, OriginalLevelSound). Each is kept (sub-command, wrapper, path, parameter, value, position) in a ring of its own (AudioRing),
+// ambience, OriginalLevelSound; the MX vs ATV Alive engines, AliveEngineAudio, whose events are in the same OriginalAudio's library once
+// their set is added, so they play again from it like Reflex's own; their sync points are not raised for the replay's wrappers, the
+// recorded commands already carry every state change). Each is kept (sub-command, wrapper, path, parameter, value, position) in a ring of its own (AudioRing),
 // in order, belonging to the next recorded frame. The engine packs chosen in the garage play outside FMOD (EnginePackPlayer): their
 // riders' telemetry (rpm, idle / max rpm, throttle, gear, airborne, engine size, position) is kept per recorded frame.
 //
@@ -40,8 +42,19 @@ namespace Reflex.Port.Replay
         /// Bytes a command takes in the ring (the struct; the path / parameter strings are the game's interned ones, shared).
         public const int CommandBytes = 56;
         public long Bytes => data.Length * (long)CommandBytes;
-        public void Reset(int commands) { if (data.Length != commands) data = commands > 0 ? new ReplayAudioCmd[commands] : Array.Empty<ReplayAudioCmd>(); written = 0; }
-        public void Clear() => written = 0;
+        public void Reset(int commands) { epoch++; if (data.Length != commands) data = commands > 0 ? new ReplayAudioCmd[commands] : Array.Empty<ReplayAudioCmd>(); written = 0; }
+        public void Clear() { epoch++; written = 0; }
+        /// Counts the times the ring started over; CopyOut: count commands from at into dst from any thread, false when they were written
+        /// over or the ring started over meanwhile (issue #52's save, as TerrainRing's).
+        public int Epoch => epoch;
+        volatile int epoch;
+        public bool CopyOut(long at, int count, ReplayAudioCmd[] dst, int was)
+        {
+            var d = data;
+            if (d.Length == 0 || count < 0 || dst.Length < count || epoch != was || at < 0 || at + count > written || at < written - d.Length) return false;
+            for (int i = 0; i < count; i++) dst[i] = d[(int)((at + i) % d.Length)];
+            return epoch == was && d == data && at >= written - d.Length;
+        }
         public void Put(in ReplayAudioCmd c) { if (data.Length == 0) return; data[(int)(written % data.Length)] = c; written++; }
         public ref ReplayAudioCmd this[long at] => ref data[(int)(at % data.Length)];
         public bool Valid(long at, long count) => data.Length > 0 && at >= 0 && at >= written - data.Length && at + count <= written;
@@ -200,9 +213,9 @@ namespace Reflex.Port.Replay
                 for (int j = 0; j < fb.packCount; j++) if (fb.packs[j].slot == s.slot) { t = fb.packs[j]; break; }
                 if (!replayPacks.TryGetValue(s.slot, out var player))
                 {
-                    var live = vs != null ? vs.PackPlayerOfSlot(s.slot) : null;
-                    if (live == null || live.Pack == null) continue;
-                    player = new EnginePackPlayer(live.Pack, audio.transform, audio.Reverb);
+                    var pack = (vs != null ? vs.PackPlayerOfSlot(s.slot) : null)?.Pack;
+                    if (pack == null) continue;
+                    player = new EnginePackPlayer(pack, audio.transform, audio.Reverb);
                     replayPacks[s.slot] = player;
                 }
                 float rpm = Mathf.Lerp(s.rpm, t.rpm, w), thr = Mathf.Lerp(s.throttle, t.throttle, w);

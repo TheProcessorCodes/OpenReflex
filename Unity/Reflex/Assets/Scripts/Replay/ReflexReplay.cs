@@ -22,6 +22,7 @@
 // UI is ReflexReplayUi (Resources/OpenFrontEnd/OuReplay.uss, the OPEN REFLEX menu look).
 // Opened from the pause page (REPLAY / PHOTO MODE rows: OwnRacePause, ReflexPauseExtras), the results page (REPLAY: OwnRaceResults)
 // or while riding (R / P when the game's key map leaves them free). Diagnostics (players): REFLEX_REPLAY_PROBE (ReflexReplayProbe).
+//
 using System;
 using System.Collections.Generic;
 using Reflex.Port.Content;
@@ -36,7 +37,7 @@ namespace Reflex.Port.Replay
     public sealed partial class ReflexReplay : MonoBehaviour
     {
         public enum View { Replay, Photo }
-        public enum Origin { Live, Pause, Results }
+        public enum Origin { Live, Pause, Results, File }
 
         public OriginalWorldRuntime Runtime { get; private set; }
         public bool Active { get; private set; }
@@ -77,7 +78,10 @@ namespace Reflex.Port.Replay
         /// The frame a viewer closed (the key that closed it is not taken again by the page under it).
         public static int ClosedFrame { get; private set; } = -1;
 
-        public static readonly float[] Speeds = { 0.05f, 0.1f, 0.25f, 0.5f, 1f, 2f, 4f };
+        /// SPEED's stops (a tap of the chip's arrows, ↑ ↓, the D-pad); holding them glides through every speed between (issue #135: a
+        /// custom playback speed). Any speed from MinSpeed to MaxSpeed can be shown.
+        public static readonly float[] Speeds = { 0.05f, 0.1f, 0.15f, 0.2f, 0.25f, 0.3f, 0.4f, 0.5f, 0.6f, 0.75f, 0.9f, 1f, 1.25f, 1.5f, 2f, 3f, 4f };
+        public const float MinSpeed = 0.05f, MaxSpeed = 4f;
 
         // ------------------------------------------------------------------------------------------- options
 
@@ -104,12 +108,12 @@ namespace Reflex.Port.Replay
         public static ReflexReplay Of(OriginalWorldRuntime rt) => rt ? rt.GetComponent<ReflexReplay>() : null;
 
         /// The pause / results pages offer REPLAY / PHOTO MODE (a recording to show).
-        public static bool Offered(OriginalWorldRuntime rt) { var r = Of(rt); return r && r.Buffer.Count > 1; }
+        public static bool Offered(OriginalWorldRuntime rt) { var r = Of(rt); return r && r.Buffer.Count > 1 && !OriginalNoclip.Active; }   // (not over a noclip flight: both own the camera)
 
         void Awake() { Runtime = GetComponent<OriginalWorldRuntime>(); }
 
         /// The viewer can open now.
-        public bool CanOpen => Runtime && Runtime.Running && !Active && !ReflexOptions.IsOpen && ReflexOptions.ClosedFrame != Time.frameCount;
+        public bool CanOpen => Runtime && Runtime.Running && !Active && !ReflexOptions.IsOpen && ReflexOptions.ClosedFrame != Time.frameCount && !OriginalNoclip.Active;
 
         // ============================================================================================= recording
 
@@ -233,22 +237,29 @@ namespace Reflex.Port.Replay
             int localSlot = rt.Roster?.Local?.slot.slot ?? -1;
             if (rt.chassis)
                 actors.Add(MakeRider(string.IsNullOrEmpty(localName) ? "YOU" : localName, localSlot, true, null, rt.chassis, rt.frontWheel, rt.rearWheel, rt.riderProxy, rt.bikePose, rt.rider));
-            opponentCount = 0;
+            opponentCount = 0; opponentActors = 0;
             if (rt.opponentRiders)
             {
-                foreach (var (name, slot, bike, rider, _) in rt.opponentRiders.Riders)
+                foreach (var (entry, bike, rider) in rt.opponentRiders.Drawn)
                 {
                     opponentCount++;
                     if (bike == null || !bike.chassis) continue;
+                    opponentActors++;
                     var ch = bike.chassis.transform;
-                    actors.Add(MakeRider(name, slot, false, ch.parent, ch, bike.frontWheel, bike.rearWheel, null, bike.pose, rider?.rider));
+                    var a = MakeRider(entry.name, entry.slot.slot, false, ch.parent, ch, bike.frontWheel, bike.rearWheel, null, bike.pose, rider?.rider);
+                    actors.Add(a);
                 }
             }
             if (rt.animatedObjects && rt.animatedObjects.entries != null)
             {
                 var list = new List<Transform>();
                 foreach (var e in rt.animatedObjects.entries) if (e.target) list.Add(e.target);
-                if (list.Count > 0) { var props = DepthSorted(list); actors.Add(new Actor { name = "SCENERY", props = true, full = props, fullOrder = DepthOrder(props) }); }
+                if (list.Count > 0)
+                {
+                    var props = DepthSorted(list);
+                    var a = new Actor { name = "SCENERY", props = true, full = props, fullOrder = DepthOrder(props) };
+                    actors.Add(a);
+                }
             }
             int fs = 0, ns = 0;
             var layout = new ReplayActorLayout[actors.Count];
@@ -288,7 +299,7 @@ namespace Reflex.Port.Replay
             if (!check) return;
             layoutCheckAt = Time.unscaledTime + 0.5f;
             bool changed = layoutDirty || !ActorsValid();
-            if (!changed && rt.opponentRiders && rt.opponentRiders.Built != (actors.Count - 1 - (actors.Count > 0 && actors[actors.Count - 1].props ? 1 : 0))) changed = true;
+            if (!changed && rt.opponentRiders && rt.opponentRiders.Built != opponentActors) changed = true;
             if (!changed && rt.opponentRiders && rt.opponentRiders.Count != opponentCount) changed = true;
             if (!changed) return;
             layoutDirty = false;
@@ -376,6 +387,8 @@ namespace Reflex.Port.Replay
 
         void OnEnable() { OriginalParticles.Applied += OnParticles; TerrainHooks(true); SoundHooks(true); }
         void OnDisable() { OriginalParticles.Applied -= OnParticles; TerrainHooks(false); SoundHooks(false); if (Active) Close(); }
+
+        int opponentActors;
 
         void OnParticles(OriginalParticles who, ReflexParticle[] p, int count, ReflexParticleInfo info)
         {
@@ -514,7 +527,7 @@ namespace Reflex.Port.Replay
             TerrainOpen();
             endHold = 0f;
             // REPLAY: the last 20 s (the whole race from the results); PHOTO MODE: the live moment
-            float back = from == Origin.Results ? float.MaxValue : 20f;
+            float back = from == Origin.Results || from == Origin.File ? float.MaxValue : 20f;
             PlayTime = face == View.Photo ? Buffer.EndTime : Mathf.Max(Buffer.StartTime, Buffer.EndTime - back);
             if (!Ui)
             {
@@ -569,7 +582,7 @@ namespace Reflex.Port.Replay
             if (face == View.Photo) { Playing = false; PhotoOpen(); }
             else
             {
-                Playing = !AtLive || OpenedFrom == Origin.Results;
+                Playing = !AtLive || OpenedFrom == Origin.Results || OpenedFrom == Origin.File;
                 if (AtLive && Buffer.Duration > 1f && Playing) PlayTime = Mathf.Max(Buffer.StartTime, Buffer.EndTime - 20f);
             }
             CameraFaceChanged();
@@ -605,18 +618,26 @@ namespace Reflex.Port.Replay
             Reflex.Port.Rendering.ReflexCinematic.Cut();
         }
 
+        /// SPEED to the next stop up (d > 0) or down (from a speed between stops: the nearest stop that way).
         public void ChangeSpeed(int d)
         {
-            float a = Mathf.Abs(Speed);
-            int i = 0;
-            for (int k = 0; k < Speeds.Length; k++) if (Mathf.Abs(Speeds[k] - a) < Mathf.Abs(Speeds[i] - a)) i = k;
-            i = Mathf.Clamp(i + d, 0, Speeds.Length - 1);
-            Speed = Mathf.Sign(Speed == 0f ? 1f : Speed) * Speeds[i];
+            if (d == 0) return;
+            float a = Mathf.Abs(Speed), to = a;
+            if (d > 0) { to = Speeds[Speeds.Length - 1]; for (int k = 0; k < Speeds.Length; k++) if (Speeds[k] > a + 1e-3f) { to = Speeds[k]; break; } }
+            else { to = Speeds[0]; for (int k = Speeds.Length - 1; k >= 0; k--) if (Speeds[k] < a - 1e-3f) { to = Speeds[k]; break; } }
+            SetSpeed(to);
+            if (d > 1) ChangeSpeed(d - 1); else if (d < -1) ChangeSpeed(d + 1);
         }
+
+        /// SPEED to any value (MinSpeed .. MaxSpeed; the direction kept).
+        public void SetSpeed(float abs) => Speed = Mathf.Sign(Speed == 0f ? 1f : Speed) * Mathf.Clamp(Mathf.Abs(abs), MinSpeed, MaxSpeed);
+
+        /// SPEED glides by factor (a held key / D-pad each frame, the mouse wheel over the chip a notch): through every speed between the stops.
+        public void GlideSpeed(float factor) => SetSpeed(Mathf.Abs(Speed) * factor);
 
         public void Reverse() { Speed = -Speed; if (!Playing) TogglePlay(); }
 
-        public string SpeedLabel => (Speed < 0f ? "REV " : "") + (Mathf.Abs(Speed) < 1f ? Mathf.Abs(Speed).ToString("0.##") : Mathf.Abs(Speed).ToString("0")) + "X";
+        public string SpeedLabel => (Speed < 0f ? "REV " : "") + Mathf.Abs(Speed).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "X";
 
         // --------------------------------------------------------------------------------------- target rider
 
@@ -738,12 +759,16 @@ namespace Reflex.Port.Replay
                 var a = actors[k]; var l = a.layout;
                 // the flags first (a hidden part stays hidden while posed)
                 ulong bits = near.flags[k];
+                bool shown = false;
                 for (int i = 0; i < a.flags.Length; i++)
                 {
                     var go = a.flags[i];
                     bool on = (bits & (1UL << i)) != 0;
-                    if (go && go.activeSelf != on) go.SetActive(on);
+                    if (go && go.activeSelf != on) { go.SetActive(on); shown |= on; }
                 }
+                // (an object shown again: OriginalRider.OnEnable hides the rider's gear until a pose arrives, and here the pose is the
+                // recording's, set on the bones directly)
+                if (shown && a.rider) a.rider.ShowPosed();
                 Vector3 anchorA = a.full.Length > 0 ? ReflexReplayBuffer.FullPos(fa.full, l.fullStart) : Vector3.zero;
                 Vector3 anchorB = a.full.Length > 0 ? ReflexReplayBuffer.FullPos(fb.full, l.fullStart) : Vector3.zero;
                 foreach (int i in a.fullOrder)
@@ -909,7 +934,7 @@ namespace Reflex.Port.Replay
 
         // ------------------------------------------------------------------------------------------------ input
 
-        float shuttleDt, scrubHeld;
+        float shuttleDt, scrubHeld, speedHeld;
         bool photoFromReplay;
 
         /// R / P while riding (the keys the game's own key map leaves free; the pad: the pause page).
@@ -959,9 +984,16 @@ namespace Reflex.Port.Replay
                 if (Pressed(Key.C) || Btn(p => p.buttonNorth)) CycleCamera(shift ? -1 : 1);
                 if (Pressed(Key.RightBracket) || Pressed(Key.PageDown) || Btn(p => p.rightShoulder)) CycleTarget(1);
                 if (Pressed(Key.LeftBracket) || Pressed(Key.PageUp) || Btn(p => p.leftShoulder)) CycleTarget(-1);
-                if (Pressed(Key.UpArrow) || Btn(p => p.dpad.up)) ChangeSpeed(1);
-                if (Pressed(Key.DownArrow) || Btn(p => p.dpad.down)) ChangeSpeed(-1);
+                // up / down: a tap steps SPEED to the next stop; held, it glides through every speed between (doubling / halving a second)
+                int sp = 0;
+                if (kb != null) sp += (kb.upArrowKey.isPressed ? 1 : 0) - (kb.downArrowKey.isPressed ? 1 : 0);
+                if (pad != null) sp += (pad.dpad.up.isPressed ? 1 : 0) - (pad.dpad.down.isPressed ? 1 : 0);
+                if (Pressed(Key.UpArrow) || Btn(p => p.dpad.up)) { speedHeld = 0f; ChangeSpeed(1); }
+                else if (Pressed(Key.DownArrow) || Btn(p => p.dpad.down)) { speedHeld = 0f; ChangeSpeed(-1); }
+                else if (sp != 0) { speedHeld += dt; if (speedHeld > 0.4f) GlideSpeed(Mathf.Pow(2f, sp * dt)); }
+                else speedHeld = 0f;
                 if (Pressed(Key.Backspace)) Reverse();
+                if (Pressed(Key.F)) CycleFilter(shift ? -1 : 1);   // (PHOTO MODE's colour on the replay: ReflexReplay.Photo.cs)
                 // camera keys (ReflexReplay.Keyframes.cs): K adds one from the view now, Shift+K / Delete removes the one here; R3 does either
                 if (Pressed(Key.K)) { if (shift) DeleteKey(); else AddKey(); }
                 if (Pressed(Key.Delete)) DeleteKey();
@@ -995,6 +1027,9 @@ namespace Reflex.Port.Replay
             PlayTime = Mathf.Clamp(PlayTime + d, Buffer.StartTime, Buffer.EndTime);
             shuttleDt += PlayTime - before;
         }
+
+        /// PHOTO MODE was opened from the replay: Esc / B goes back to it (the hint says BACK), else it leaves the viewer (EXIT).
+        public bool PhotoReturnsToReplay => photoFromReplay;
 
         /// Opens PHOTO MODE from the replay (the UI's button).
         public void PhotoFromReplay() { photoFromReplay = true; SetFace(View.Photo); }

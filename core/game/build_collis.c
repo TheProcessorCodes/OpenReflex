@@ -103,16 +103,13 @@ static rx_addr kind2(rx_stream* s) {
     return obj;
 }
 
-/* FUN_0081a790 (ECX = stream): kind 11, an oriented box: half extents sorted largest first and classified by their ratios */
-static rx_addr kind11(rx_stream* s) {
-    rx_addr b = rx_crt_aligned_malloc(0x60, 16);
-    if (b) {
-        SU32(b, 4, 0xb); SU8(b, 8, 0); SU32(b, 0, 0x00974f64);
-        rx_v4 z = rx_ld4(ZERO_VEC);
-        rx_st4(b + 0x10, z); rx_st4(b + 0x20, z); rx_st4(b + 0x30, z); rx_st4(b + 0x50, z);
-    }
-    float h[4]; for (int k = 0; k < 4; k++) h[k] = rx_stream_f32(s);
-    if (b) for (int k = 0; k < 4; k++) SF32(b, 0x50 + 4 * k, h[k]);
+/* the body of FUN_0081a790 after its stream reads: an oriented box's geometry (0x60 block b, kind 11) of half extents h (x, y, z and the
+ * file's fourth value): sorted largest first and classified by their ratios. Also the box of an imported level's movable bale
+ * (build_scene_props.c, fmt_modtrack_prop_box). */
+void rx_collis_box_fill(rx_addr b, const float h[4]) {
+    rx_v4 z = rx_ld4(ZERO_VEC);
+    rx_st4(b + 0x10, z); rx_st4(b + 0x20, z); rx_st4(b + 0x30, z); rx_st4(b + 0x50, z);
+    for (int k = 0; k < 4; k++) SF32(b, 0x50 + 4 * k, h[k]);
     float a[3] = {h[0], h[1], h[2]};
     uint32_t idx[3] = {0, 1, 2};
     for (int i = 1; i < 3; i++)
@@ -126,7 +123,7 @@ static rx_addr kind11(rx_stream* s) {
         float sum = rx_adds(rx_adds(h[0] * h[0], h[2] * h[2]), h[1] * h[1]);
         SU32(b, 0x40, 1);
         st_splat(b + 0x30, rx_sqrts(sum));
-        return b;
+        return;
     }
     if (two > rx_divs(a2, a1)) {
         SU32(b, 0x40, 2);
@@ -134,13 +131,21 @@ static rx_addr kind11(rx_stream* s) {
         if (idx[0] == 0) st_v4(b + 0x10, a0, zero, zero, zero);
         else if (idx[0] == 1) st_v4(b + 0x10, zero, a0, zero, zero);
         else st_v4(b + 0x10, zero, zero, a0, a0);
-        return b;
+        return;
     }
     SU32(b, 0x40, 3);
     st_splat(b + 0x30, a2);
-    if (idx[2] == 0) { if (idx[0] == 1) st_v4(b + 0x10, zero, a0, a1, a1); return b; }
+    if (idx[2] == 0) { if (idx[0] == 1) st_v4(b + 0x10, zero, a0, a1, a1); return; }
     if (idx[2] == 1) st_v4(b + 0x10, zero, a0, zero, zero);
     else st_v4(b + 0x10, zero, zero, a0, a0);
+}
+
+/* FUN_0081a790 (ECX = stream): kind 11, an oriented box: half extents sorted largest first and classified by their ratios */
+static rx_addr kind11(rx_stream* s) {
+    rx_addr b = rx_crt_aligned_malloc(0x60, 16);
+    if (b) { SU32(b, 4, 0xb); SU8(b, 8, 0); SU32(b, 0, 0x00974f64); }
+    float h[4]; for (int k = 0; k < 4; k++) h[k] = rx_stream_f32(s);
+    rx_collis_box_fill(b, h);
     return b;
 }
 

@@ -392,7 +392,15 @@ void rx_race_update_post(rx_addr act, float dt) {
     RACE_FRAME_EBP(F, 8, 0, 2);
     switch (U32(act, 0x13e640)) {
     case 0: {
-        const uint32_t ready = race_thiscall(race_vfn(act, 12), act, 0, 0, 0, 0, 0);
+        uint32_t ready = race_thiscall(race_vfn(act, 12), act, 0, 0, 0, 0, 0);
+#ifndef RX_ORACLE
+        /* PORT ADDITION (RESTORED CONTENT, championship weekend): a weekend's practice goes straight to its results, as its heat,
+         * LCQ and main event do by their own Post update (0057c010 / 0057e6b0: no scenario). The championship intro and practice
+         * classes run this one, and the PC game never ran them as a stage: their finish scenario starts (step 7, the finish replay)
+         * and then neither ends nor takes a skip, the stage left in sub-state 1 for good (seen 2026-12-08 in a weekend's Supercross
+         * practice: still step 7 after 90 s, a skip request at 60 s). */
+        { const uint32_t vt = U32(act, 0); if (vt == 0x00943654u || vt == 0x00943754u) ready = 0; }
+#endif
         if (ready == 0) { RACE_CORE_CALL(0, rx_post_state(act, 2)); break; }
         RACE_CORE_CALL(0, rx_podium_setup(act, U32(act, 0x234) + 0x20150));
         const rx_addr sc = act + 0x114260;

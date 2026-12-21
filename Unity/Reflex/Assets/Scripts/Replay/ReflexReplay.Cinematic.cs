@@ -7,7 +7,7 @@
 //                the replay moves (motion blur from the motion vectors: the camera, the bikes against the background, the spinning wheels;
 //                never longer than the frame's own motion, none on a held frame), subtle
 //                chromatic aberration, a vignette, a little film grain, the lens flare and dirt on the sun and the lamps.
-//   PHOTO MODE   FOCUS (OFF / AUTO on the subject / MANUAL), FOCUS DISTANCE, APERTURE, MOTION BLUR (the shutter time, 0 .. 1/20 s: the moment is
+//   PHOTO MODE   FOCUS (OFF / AUTO on the subject / MANUAL), FOCUS DISTANCE, APERTURE, MOTION BLUR (the shutter time, OFF, 1/2000 .. 1/20 s: the moment is
 //                frozen, so the shutter is a real one: sub-frames of the recording around the moment are averaged - the progressive
 //                preview builds up in a fraction of a second and the saved photo takes 32 .. 64 of them: the subject blurs along its own
 //                motion, wheels and all, and with ORBIT, which follows the subject, the background streaks instead; each sub-frame is a picture of
@@ -73,7 +73,21 @@ namespace Reflex.Port.Replay
         /// skinned once (the temporal AA's history kept between sub-frames: ReflexCinematic.KeepHistory).
         public static int LegacyShutter;
 
-        bool ShutterOn => Face == View.Photo && Photo.motionBlur > 0.01f && cineAvailable;
+        bool ShutterOn => Face == View.Photo && Photo.motionBlur > 0.001f && cineAvailable;
+
+        /// MOTION BLUR's shutter times (1/x s, the camera's third stops; issue #135: the shortest used to be 1/400 s, still too much blur for
+        /// some shots), OFF first.
+        public static readonly int[] ShutterStops = { 0, 2000, 1600, 1250, 1000, 800, 640, 500, 400, 320, 250, 200, 160, 125, 100, 80, 60, 50, 40, 30, 25, 20 };
+        /// The MOTION BLUR amount (a share of 1/20 s) of stop i.
+        public static float ShutterAmount(int i) { i = Mathf.Clamp(i, 0, ShutterStops.Length - 1); return ShutterStops[i] > 0 ? 20f / ShutterStops[i] : 0f; }
+        /// The stop nearest to amount a (in stops: by the logarithm of the time).
+        public static int ShutterStop(float a)
+        {
+            if (a <= 0.001f) return 0;
+            int best = 1; float bd = float.MaxValue;
+            for (int i = 1; i < ShutterStops.Length; i++) { float d = Mathf.Abs(Mathf.Log(ShutterAmount(i) / a)); if (d < bd) { bd = d; best = i; } }
+            return best;
+        }
         bool cineAvailable = true;
 
         // a hash of what the mean depends on: a change restarts it

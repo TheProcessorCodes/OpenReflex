@@ -21,6 +21,8 @@
 #include "world_wreck.h"
 #include "phys_crt.h"
 #include "practice.h"   /* PORT ADDITION: the lap log */
+#include "roam_course.h"   /* PORT ADDITION: part I, the roaming riders' stuck watchdog */
+#include "race_stuck_watch.h"   /* PORT ADDITION: fix-lakewood, the racing AI's stuck watch on an Untamed event course */
 #include "crt.h"
 
 /* ---- calls into other subsystems (not in the core yet) --------------------------------------------------------------------- */
@@ -496,6 +498,7 @@ void rx_race_driver_update(rx_addr d, float dt) {
                 case 1: if (F32(d, 0x130) > F32(d, 0x13c)) RACE_CORE_CALL(0, rx_ai_delayed_start(d)); break;
                 case 2:
                     ai_race(d, dt);
+                    rx_rsw_tick(d);   /* PORT ADDITION (race_stuck_watch.c): only on a track with its "-racewatch" marker */
                     if (U32(U32(U32(d, 0x74), 0x1b4), 0xaee0) == 1 && !(F32(d, 0x3c0) == 0.0f)) rumble_stop(U32(U32(d, 0x74), 0x1b4));
                     break;
                 default: break;
@@ -630,6 +633,7 @@ void rx_free_ride_ai_update(rx_addr d, float dt) {
             if (have) SF32(d, 0x3d8, store);
         }
         RACE_CORE_CALL(1, rx_free_ride_steer(d));       /* the free-roam steering helper */
+        rx_rc_watchdog(d);   /* MESH GROUND (port addition, part I, roam_course.c): a roaming AI rider stuck for 15 s back on its line */
         RACE_CORE_CALL(0, rx_free_ride_timer(d));       /* the free-roam hint timer */
         if (dbg) RACE_CORE_CALL(0, rx_free_ride_debug_draw(d));
     }

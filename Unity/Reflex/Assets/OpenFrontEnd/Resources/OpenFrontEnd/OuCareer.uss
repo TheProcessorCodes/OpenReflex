@@ -295,6 +295,7 @@
 .ou-frontend .oc-aaa-key { color: var(--oc-ink); background-color: rgb(238, 234, 216); border-color: rgb(255, 252, 240); border-bottom-width: 4px; border-radius: 8px; font-size: 26px; min-width: 64px; padding: 6px 14px; }
 .ou-frontend .oc-aaa-keyblock > .mxa-key-pad { width: auto; min-width: 48px; height: 48px; border-radius: 24px; padding: 0 12px; }
 .ou-frontend .oc-aaa-keyblock > .mxa-key-menu, .ou-frontend .oc-aaa-keyblock > .mxa-key-shoulder { border-radius: 10px; }
+.ou-frontend .oc-aaa-keyblock > .mxa-key.mxa-key-pad.mxa-key-ps-face { padding: 0; font-size: 1px; border-width: 0; }   /* the PlayStation symbol (OuModern.uss) */
 .oc-aaa-patch {
     justify-content: center; padding: 0 34px 0 28px; background-color: rgba(18, 22, 22, 0.88);
     -unity-background-image-tint-color: rgba(255, 255, 255, 0.07); background-repeat: repeat repeat; background-size: 16px 16px;

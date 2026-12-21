@@ -5,19 +5,22 @@
 //   Supercross PRACTICE > HEAT > LCQ > MAIN (12 riders: heat 1-5 to the main, 6-11 to the LCQ, its first two to the main; the main scores
 //              points; another field: the split scales with it, RxChampWeekend.Split / the core's champ_split)
 //   Waypoint   INTRO > PRACTICE > MAIN; Freestyle PRACTICE > MAIN 1 > MAIN 2 (the two mains' judged scores summed)
-//   reached  RACE > a National / Supercross / Waypoint Race / Freestyle event > its setup page's EVENT tab: FORMAT SINGLE RACE / CHAMPIONSHIP
+//   reached  RACE > a National / Supercross / Waypoint Race / Freestyle event (the game's or a custom track's, issue #137) > its setup page's EVENT tab: FORMAT SINGLE RACE / CHAMPIONSHIP
 //            WEEKEND (remembered per event: OpenReflex.ChampWeekend.Format.<event key>); with CHAMPIONSHIP WEEKEND the setup page's START
 //            reads SET UP WEEKEND and opens the weekend setup page below (the event's own setup, vehicle / class / rider / AI, is kept)
 //   page     the setup page's skeleton (Setup.uxml): the location on the left with the stages in order and the setup's summary; on the right
 //            STAGES (per stage CLOCK: OFF / 1:00 .. 60:00 and LAPS: the laps after the clock, or the race's laps without one; National /
 //            Supercross only: Waypoint's rounds and Freestyle's time are the event's own) and FIELD (AI OPPONENTS; FIELD SIZE, the shared
 //            OpenFieldSize row on the event setup's own `riders`: 2 .. 32 for National / Supercross, 12 for Waypoint / Freestyle; Supercross:
-//            the split of that field); START
+//            the split of that field) and TRACK (issue #45, opt in: TRACK EROSION OFF .. 500 % in steps of 10, the event setup's own row,
+//            OpenSetup.PickedErosion, not saved; TRACK PREP BEFORE EVERY STAGE / AFTER PRACTICE ONLY / NEVER: the ruts carried from stage to stage,
+//            RxTrackWear; remembered: PlayerPrefs OpenReflex.ChampWeekend.Prep, shared with the online host page); START
 //            WEEKEND launches the first stage as any race starts (the load arena, the loading screen). From there the weekend stays in game
 //            (ChampWeekendFlow / OwnChampWeekendCard) until its end, then back to the event's setup page.
 //   names    ou-setup-format (the setup page's row), champweekend-page, champweekend-start, champweekend-clock-<stage>,
 //            champweekend-laps-<stage>, champweekend-reset, champweekend-ai, champweekend-riders-slot (the FIELD SIZE row's place),
 //            champweekend-riders (the row; its note champweekend-riders-note), champweekend-split (Supercross), champweekend-rules,
+//            champweekend-erosion, champweekend-prep, champweekend-wear-note,
 //            champweekend-tab-<tab>
 // FIELD SIZE: the weekend's field is the event setup's own FIELD SIZE (OpenSetup.riders, saved with the event's setup): the event's setup
 // page and the weekend page show and change the same value, and every stage launches with it (OpenSetup.LaunchRiders).
@@ -36,12 +39,14 @@ namespace Reflex.Port.OpenFrontEnd
     public sealed partial class OpenShell
     {
         const string ChampWeekendTitle = "CHAMPIONSHIP WEEKEND";
-        static readonly string[] ChampTabs = { "STAGES", "FIELD" };
+        static readonly string[] ChampTabs = { "STAGES", "FIELD", "TRACK" };
 
         // ------------------------------------------------------------------------------------------------ FORMAT on the setup page
 
-        /// The event can be raced as a championship weekend (RACE, a National / Supercross / Waypoint Race / Freestyle event of the game).
-        bool ChampWeekendOffered(OpenEvent ev) => ev != null && ev.ev != null && !_practice && !_freeRide && ev.mod == null
+        /// The event can be raced as a championship weekend (RACE, a National / Supercross / Waypoint Race / Freestyle event of the game or
+        /// of a custom track, issue #137: Mods/Tracks and the MX vs ATV Untamed imports; never a broken one or an archive not installed yet).
+        bool ChampWeekendOffered(OpenEvent ev) => ev != null && ev.ev != null && !_practice && !_freeRide && !ev.Broken
+                                                   && !string.IsNullOrEmpty(ev.ev.location)
                                                    && RxChampWeekend.DisciplineOf(ev.activity) >= 0 && _setup != null && _setup.Rules(ev.ev);
         static string ChampFormatKey(string eventKey) => "OpenReflex.ChampWeekend.Format." + eventKey;
         /// The setup page's FORMAT is CHAMPIONSHIP WEEKEND for this event.
@@ -119,7 +124,7 @@ namespace Reflex.Port.OpenFrontEnd
 
         // ------------------------------------------------------------------------------------------------ the weekend setup page
 
-        sealed class ChampSetupPage { public VisualElement root, flow, summary, actions; public Label rules, split; public ScrollView rows; public readonly List<VisualElement> pages = new List<VisualElement>(), tabs = new List<VisualElement>(); public int tab; }
+        sealed class ChampSetupPage { public VisualElement root, flow, summary, actions; public Label rules, split, wear; public ScrollView rows; public readonly List<VisualElement> pages = new List<VisualElement>(), tabs = new List<VisualElement>(); public int tab; }
         ChampSetupPage _cw;
 
         /// The weekend setup page of the browser's event (the setup page's SET UP WEEKEND). A new weekend each time it opens (the remembered
@@ -135,6 +140,7 @@ namespace Reflex.Port.OpenFrontEnd
                 if (!RxChampWeekend.Begin(ev.key, discipline)) { Debug.LogWarning("[ChampWeekend] " + RxChampWeekend.LastError); ShowSetupPage(); return; }
                 LoadChampTiming();
             }
+            RxChampWeekend.Prep = ChampPrepSaved;   // TRACK WEAR: the remembered track prep (the erosion is the ride's: OpenSetup.PickedErosion)
             if (_setup.Ai(ev.ev) <= 0) { _setup.ai = 2; OpenHistory.SaveSetup(_setup); }   // (a weekend is raced with a full gate: AI on)
             Clear(Screen.Setup, "setup");
             _layer.AddToClassList("mxa-dim");
@@ -259,6 +265,13 @@ namespace Reflex.Port.OpenFrontEnd
                 int stage = st; string label = RxChampWeekend.StageLabel(st);
                 OuTheme.Section(page, label + (RxChampWeekend.StageScored(st) ? "  ·  POINTS" : ""));
                 if (!RxChampWeekend.Timeable) continue;
+                if (ChampPracticeStage(st))
+                {   // PRACTICE: always on a clock, no laps after it: when the clock is up every rider finishes the lap it is on
+                    OuUi.Spinner("CLOCK", () => RxChampWeekend.StageMinutes(stage) + ":00",
+                        d => { ChampTiming(stage, Mathf.Clamp(RxChampWeekend.StageMinutes(stage) + d, 1, RxChampWeekend.MaxMinutes), 0); ChampFormatChanged(); }, page).name = "champweekend-clock-" + st;
+                    OuUi.Text("When the clock is up, every rider finishes the lap they are on.", "mxa-note", page);
+                    continue;
+                }
                 OuUi.Spinner("CLOCK", () => RxChampWeekend.StageMinutes(stage) > 0 ? RxChampWeekend.StageMinutes(stage) + ":00" : "OFF  ·  LAPS ONLY",
                     d => { ChampTiming(stage, Mathf.Clamp(RxChampWeekend.StageMinutes(stage) + d, 0, RxChampWeekend.MaxMinutes), RxChampWeekend.StageLaps(stage)); ChampFormatChanged(); }, page).name = "champweekend-clock-" + st;
                 OuUi.Spinner(RxChampWeekend.StageMinutes(stage) > 0 ? "LAPS AFTER THE CLOCK" : "LAPS", () => RxChampWeekend.StageMinutes(stage) > 0 ? "+ " + RxChampWeekend.StageLaps(stage) : RxChampWeekend.StageLaps(stage).ToString(),
@@ -273,7 +286,8 @@ namespace Reflex.Port.OpenFrontEnd
             {   // Waypoint's rounds / Freestyle's time: the event's own duration, every stage the same
                 OuTheme.Section(page, ev.activity == "Freestyle" ? "SESSION TIME" : "ROUNDS");
                 var d = s.Durations(e, out bool laps, out string singular, out string plural);
-                if (d.Count > 0)
+                if (OpenSetup.OneLap(e)) OuUi.Text("Each stage is one run from the start to the finish gate: always 1 lap.", "mxa-note", page);   // (a waypoint race: OpenSetup.OneLap)
+                else if (d.Count > 0)
                     OuUi.Spinner("EVERY STAGE", () => { int i = s.DurationIndex(d); return d[i] + " " + OpenContent.Str(d[i] > 1 ? plural : singular, laps ? (d[i] > 1 ? "LAPS" : "LAP") : "").ToUpperInvariant(); },
                         k => { s.duration = (s.DurationIndex(d) + k + d.Count) % d.Count; OpenHistory.SaveSetup(s); ChampFormatChanged(); }, page).name = "champweekend-duration";
                 else OuUi.Text("Each stage runs the event's own " + (ev.activity == "Freestyle" ? "session time." : "rounds."), "mxa-note", page);
@@ -282,7 +296,7 @@ namespace Reflex.Port.OpenFrontEnd
             // ---- FIELD: the AI and the field
             page = p.pages[1];
             OuTheme.Section(page, "THE FIELD");
-            OuUi.Spinner("AI OPPONENTS", () => OpenContent.AiName(s.Ai(e)), k => { s.ai = ((s.Ai(e) - 1 + k) % 4 + 4) % 4 + 1; OpenHistory.SaveSetup(s); ChampFormatChanged(); }, page).name = "champweekend-ai";
+            OuUi.Spinner("AI OPPONENTS", () => OpenContent.AiName(s.Ai(e)), k => { s.ai = ((s.Ai(e) - 1 + k) % 4 + 4) % 4 + 1; OpenHistory.DefaultAi = s.ai; OpenHistory.SaveSetup(s); ChampFormatChanged(); }, page).name = "champweekend-ai";
             // FIELD SIZE (w-rc-client's OpenFieldSize row): the event setup's own `riders` (the setup page's row shows the same value); every
             // stage launches with it (OpenSetup.LaunchRiders). National / Supercross up to 32, Waypoint / Freestyle the original's 12 (greyed).
             var slot = OuUi.Div("ou-cw-field-slot", page); slot.name = "champweekend-riders-slot";
@@ -293,6 +307,20 @@ namespace Reflex.Port.OpenFrontEnd
                 p.split.name = "champweekend-split";
             }
             OuUi.Text("Your vehicle, class and rider are the event's setup (EVENT SETUP, its RIDER tab).", "mxa-note", page);
+
+            // ---- TRACK (issue #45): the erosion's strength, and whether the ruts stay from stage to stage
+            page = p.pages[2];
+            OuTheme.Section(page, "TRACK WEAR");
+            OuUi.Spinner("TRACK EROSION", () => RxTrackWear.ErosionName(OpenSetup.PickedErosion), k =>
+            {   // (the event setup's own TRACK EROSION: for this weekend's stages, back to 100 % once it starts)
+                OpenSetup.PickedErosion = RxTrackWear.ErosionStep(OpenSetup.PickedErosion, k); ChampWearChanged();
+            }, page).name = "champweekend-erosion";
+            OuUi.Spinner("TRACK PREP", () => RxTrackWear.PrepName(RxChampWeekend.Prep), k =>
+            {
+                ChampPrepSaved = RxChampWeekend.Prep = ((RxChampWeekend.Prep + k) % RxTrackWear.PrepCount + RxTrackWear.PrepCount) % RxTrackWear.PrepCount; ChampWearChanged();
+            }, page).name = "champweekend-prep";
+            p.wear = OuUi.Text(ChampWearText(OpenSetup.PickedErosion, RxChampWeekend.Prep), "mxa-note", page);
+            p.wear.name = "champweekend-wear-note";
 
             FillChampFlow();
             FillChampSummary();
@@ -346,6 +374,26 @@ namespace Reflex.Port.OpenFrontEnd
             OuTheme.Chip(sum, "RIDER", OpenSetup.Riders(e, s.Type(e)).FirstOrDefault(r => r.id == rider).name ?? "YOUR RIDER");
             int ms = OpenSetup.MapScalePercent(e);
             if (ms != RxMapScale.DefaultPercent) OuTheme.Chip(sum, "MAP SCALE", RxMapScale.Label(ms), true);
+            if (OpenSetup.PickedErosion != RxTrackWear.DefaultErosion) OuTheme.Chip(sum, "EROSION", RxTrackWear.ErosionName(OpenSetup.PickedErosion), true);
+            if (RxChampWeekend.Prep != RxTrackWear.PrepEvery) OuTheme.Chip(sum, "TRACK PREP", RxChampWeekend.Prep == RxTrackWear.PrepNever ? "NEVER" : "AFTER PRACTICE", true);
+        }
+
+        // ---- TRACK WEAR (issue #45): the remembered track prep (the offline weekend's and the online host page's); the erosion is the event
+        // setup's own TRACK EROSION (OpenSetup.PickedErosion, not saved)
+        const string ChampPrepKey = "OpenReflex.ChampWeekend.Prep";
+        static int ChampPrepSaved { get => Mathf.Clamp(PlayerPrefs.GetInt(ChampPrepKey, RxTrackWear.PrepEvery), 0, RxTrackWear.PrepCount - 1); set { PlayerPrefs.SetInt(ChampPrepKey, value); PlayerPrefs.Save(); } }
+        /// What the two choices mean, in a sentence each.
+        static string ChampWearText(int erosion, int prep)
+        {
+            string t = prep == RxTrackWear.PrepNever ? "The track is never prepared: every stage starts on the ruts the one before left."
+                     : prep == RxTrackWear.PrepAfterPractice ? "The track is prepared once, after practice: from then on every stage starts on the ruts the one before left."
+                     : "The track is prepared before every stage: each one starts smooth.";
+            return ErosionText(erosion) + " " + t + " TRACK EROSION is the same row as on the event's setup page: it holds for the whole weekend, then goes back to 100 %.";
+        }
+        void ChampWearChanged()
+        {
+            if (_cw?.wear != null) _cw.wear.text = ChampWearText(OpenSetup.PickedErosion, RxChampWeekend.Prep);
+            FillChampSummary();
         }
 
         /// START WEEKEND: the first stage, launched as any race (the event's setup, its AI; the weekend's stage armed at the location).
@@ -353,7 +401,7 @@ namespace Reflex.Port.OpenFrontEnd
         {
             var ev = _browseEvent; if (ev == null) return;
             if (!RxChampWeekend.Active || RxChampWeekend.EventKey != ev.key) { ShowChampWeekendSetup(); return; }
-            if (!RxChampWeekend.Arm(ev.Location)) { Debug.LogWarning("[ChampWeekend] the first stage could not be armed"); return; }
+            if (!RxChampWeekend.Arm(ev.ev.location)) { Debug.LogWarning("[ChampWeekend] the first stage could not be armed"); return; }
             Debug.Log("[ChampWeekend] START WEEKEND: " + ev.key + ", " + string.Join(" > ", Enumerable.Range(0, RxChampWeekend.StageCount).Select(st => RxChampWeekend.StageLabel(st) + (RxChampWeekend.Timeable ? " " + RxChampWeekend.StageFormat(st) : ""))));
             _cw = null;
             var s = _setup.Clone();
@@ -364,9 +412,13 @@ namespace Reflex.Port.OpenFrontEnd
         // ---- TIMED RACES: the stages' clock + laps, remembered per discipline and stage
         static string ChampTimingKey(int stage, string what) => "OpenReflex.ChampWeekend." + RxChampWeekend.Discipline + "." + stage + "." + what;
 
+        /// The stage is a National / Supercross weekend's PRACTICE (a clock, no laps: RxChampWeekend.PracticeInSession).
+        static bool ChampPracticeStage(int stage) => RxChampWeekend.Timeable && RxChampWeekend.StageActivity(stage).EndsWith("ChampPractice", StringComparison.Ordinal);
+
         /// A stage's clock / laps (the laps kept in range: 0 .. 30 after a clock, 1 .. 30 without one), saved for the next weekend.
         static void ChampTiming(int stage, int minutes, int laps)
         {
+            if (ChampPracticeStage(stage)) { if (minutes <= 0) return; laps = 0; }   // (PRACTICE: a clock, no laps after it)
             laps = Mathf.Clamp(laps, minutes > 0 ? 0 : 1, RxChampWeekend.MaxLaps);
             if (!RxChampWeekend.SetTiming(stage, minutes, laps)) return;
             PlayerPrefs.SetInt(ChampTimingKey(stage, "min"), minutes);
@@ -383,6 +435,7 @@ namespace Reflex.Port.OpenFrontEnd
                 if (!PlayerPrefs.HasKey(ChampTimingKey(s, "min"))) continue;
                 int minutes = Mathf.Clamp(PlayerPrefs.GetInt(ChampTimingKey(s, "min"), 0), 0, RxChampWeekend.MaxMinutes);
                 int laps = Mathf.Clamp(PlayerPrefs.GetInt(ChampTimingKey(s, "laps"), 3), minutes > 0 ? 0 : 1, RxChampWeekend.MaxLaps);
+                if (ChampPracticeStage(s)) { if (minutes <= 0) continue; laps = 0; }   // (PRACTICE: a clock, no laps after it; an old LAPS ONLY choice: the default clock)
                 RxChampWeekend.SetTiming(s, minutes, laps);
             }
         }
@@ -395,6 +448,7 @@ namespace Reflex.Port.OpenFrontEnd
             PlayerPrefs.Save();
             ChampCoreLoaded();
             if (!RxChampWeekend.Begin(ev.key, RxChampWeekend.DisciplineOf(ev.activity))) return;
+            RxChampWeekend.Prep = ChampPrepSaved;
             BuildChampRows();
             _nav.Focus(_cw?.rows.Q<VisualElement>("champweekend-reset") ?? _startButton);
         }

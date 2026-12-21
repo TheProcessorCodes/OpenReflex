@@ -30,6 +30,7 @@ static rx_addr animal_proximity_construct(rx_addr e) {
     return e;
 }
 RX_FUNCTION(0x006b8d90, animal_proximity_construct)
+rx_addr rx_animal_proximity_construct(rx_addr e) { return animal_proximity_construct(e); }   /* AnimEntityProximity 0x1054 (build_scene_anim_untamed.c) */
 
 /* 006cfbe0 (EAX): the proximity base and the land-animal interfaces. */
 static rx_addr animal_construct(rx_addr e) {

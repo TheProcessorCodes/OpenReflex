@@ -129,12 +129,26 @@ Shader "Reflex/Original Scenery"
         CBUFFER_END
 
         TEXTURE2D(_BaseMap);   SAMPLER(sampler_BaseMap);
-        TEXTURE2D(_AOMap);     SAMPLER(sampler_AOMap);
         TEXTURE2D(_NormalMap); SAMPLER(sampler_NormalMap);
-        TEXTURE2D(_DecalNormalMap); SAMPLER(sampler_DecalNormalMap);
         TEXTURE2D(_DetailMap); SAMPLER(sampler_DetailMap);
+    #if (defined(SHADER_API_GLCORE) || defined(SHADER_API_VULKAN)) && (defined(_ALIVE_VM) || defined(_ALIVE_VM_GENERAL))
+        // OPENGL TEXTURE BUDGET (ReflexCommon.hlsl): an Alive program's material has no Reflex template (ReflexSceneryMaterial), so it never
+        // reads the AO map (none: _AOMode 0, no prelit mode), the cliff decal normal (mode 13), the combo map or the reflection cube
+        // (_EnvParams.y 0); their names point at bound slots
+        #define _AOMap _BaseMap
+        #define sampler_AOMap sampler_BaseMap
+        #define _DecalNormalMap _NormalMap
+        #define sampler_DecalNormalMap sampler_NormalMap
+        #define _ComboMap _DetailMap
+        #define sampler_ComboMap sampler_DetailMap
+        #define _EnvCube _AliveC0
+        #define sampler_EnvCube sampler_trilinear_clamp
+    #else
+        TEXTURE2D(_AOMap);     SAMPLER(sampler_AOMap);
+        TEXTURE2D(_DecalNormalMap); SAMPLER(sampler_DecalNormalMap);
         TEXTURE2D(_ComboMap);  SAMPLER(sampler_ComboMap);
         TEXTURECUBE(_EnvCube); SAMPLER(sampler_EnvCube);
+    #endif
         float4 _ScrollParams;          // ScrollingTextureRSData (per renderer): U / V seconds for wrap, reverse U / V
         float4 _RfxScrollOverride;     // tests: xy = gTextureOffset of a recorded frame when z > 0
 
@@ -397,6 +411,8 @@ Shader "Reflex/Original Scenery"
             // 40 registers). Separate variants: the general interpreter's register file (40 float4) set the register budget, and so the
             // occupancy, of every albedo-program draw too (SX_DLC_SX01: the albedo programs cost 2.3 ms of 8 ms at 1080p on an M5)
             #pragma multi_compile_local_fragment _ _ALIVE_VM _ALIVE_VM_GENERAL
+            // MESH GROUND: the materials of an imported world's terrain parts (ReflexSceneryMaterial.GroundMaterials) take the tyre tracks
+            #pragma multi_compile_local_fragment _ _RFX_GROUND_TRACKS
             // _ALPHATEST_ON only on the alpha-tested templates (ReflexSceneryMaterial): a fragment program that can discard loses early
             // depth / hidden-surface removal for every pixel of the draw, opaque or not
             #pragma multi_compile_local_fragment _ _ALPHATEST_ON
@@ -434,7 +450,9 @@ Shader "Reflex/Original Scenery"
                 o.binormalWS = cross(o.tangentWS, o.normalWS);
                 o.uv = float4(v.uv0, v.uv1);
                 o.color = v.color;
-                o.ambient = RfxAmbient(o.normalWS);
+                // the fill lights take the unit normal: the original's programs pass gWorld x normal as it is (its scenery is unscaled),
+                // which at MAP SCALE other than 100 % (and on any scaled model) multiplied the vertex ambient by the scale
+                o.ambient = RfxAmbient(o.normalWS * rsqrt(max(dot(o.normalWS, o.normalWS), 1e-12)));
                 o.fog = RfxFog(o.positionWS, _WorldSpaceCameraPos);
                 return o;
             }
@@ -461,6 +479,10 @@ Shader "Reflex/Original Scenery"
                 return bounce * saturate(-N.y) + a;
             }
 
+            TEXTURE2D(_RfxGroundTracks); SAMPLER(sampler_RfxGroundTracks);
+            float4 _RfxGroundTracksRect;
+            float4 _RfxGroundTracksParams;   // x: the darkest the mark gets where the texture's green is 0 (ReflexRTBump.GroundTracksDark)
+
             half4 Frag(Varyings i, FRONT_FACE_TYPE isFront : FRONT_FACE_SEMANTIC) : SV_Target
             {
                 RfxModelDither(i.positionCS.xy);
@@ -473,7 +495,9 @@ Shader "Reflex/Original Scenery"
             #if defined(_RFX_ENHANCED)
                 // LIGHTING: ENHANCED (not the original program): screen-space AO on the ambient term, contact shadows on the sun term,
                 // every lit object receives the real-time sun shadow, the sky's colour on the ambient, a Fresnel sky reflection
-                float2 rfxOcc = RfxEnhOcclusion(i.positionCS);
+                // (a blended material draws in the Transparent queue and is not in the depth the occlusion was made from: what is
+                // there belongs to the surface behind it, so it takes none)
+                float2 rfxOcc = (_SrcBlend != 1.0 || _DstBlend != 0.0) ? float2(1.0, 1.0) : RfxEnhOcclusion(i.positionCS);
                 bool rfxLit = false;
             #endif
 
@@ -502,7 +526,8 @@ Shader "Reflex/Original Scenery"
                     {
                         // the detail at UV0, or (hills) at 5 x the model-space position through the volume-shadow projection (VS 0x: dp4 o5, v0, c39 / c40)
                         float2 tuv = i.uv.xy;
-                        if (_FsParams2.x > 1.5) tuv = 5.0 * (0.5 + _RfxVolumeShadowParams.x * mul(GetWorldToObjectMatrix(), float4(P, 1.0)).xz);
+                        // (MAP SCALE: the model-space position is in the level's own feet, the projection in the scaled world's)
+                        if (_FsParams2.x > 1.5) tuv = 5.0 * (0.5 + _RfxVolumeShadowParams.x * RfxMapScale() * mul(GetWorldToObjectMatrix(), float4(P, 1.0)).xz);
                         a = lerp(SAMPLE_TEXTURE2D(_DetailMap, sampler_DetailMap, tuv).rgb, tex.rgb, i.color.a);
                     }
                     if (_AOMode > 0.5) a *= SAMPLE_TEXTURE2D(_AOMap, sampler_AOMap, uv1).rgb;
@@ -842,15 +867,63 @@ Shader "Reflex/Original Scenery"
                         float k = RfxEnhFresnel(N, V) * _RfxEnhParams2.x * (_EnvParams.y > 0.5 ? 1.0 : 0.5) * mudSpec;
                         colour += RfxEnhSkyReflection(-Rm, rough) * k * (minShadow * 0.5 + 0.5) * lerp(1.0, rfxOcc.r, 0.75);
                     }
+                    // WEATHER (Scripts/Rendering/ReflexWeather.cs; nothing without it): snow settles on the upward faces, rain wets them
+                #if defined(_ALIVE_VM) || defined(_ALIVE_VM_GENERAL)
+                    // (the Alive programs' variants: no branch and no further sky sample, FXC does not survive them here)
+                    {
+                        float3 sunRawW = (_ShadowLit > 0.5 ? shadow : 1.0) * RfxMapShadow(P) * rad * _RfxSunColor.rgb;
+                        float3 wxC = RfxWeatherObject(colour, float4(0, 0, 0, 1), P, N, -V, ambient, sunRawW, _RfxWeatherFog.rgb, 1.0, 0.6);
+                        colour = (RfxWeatherOn() && _SrcBlend == 1.0 && _DstBlend == 0.0) ? wxC : colour;
+                    }
+                #else
+                    [branch] if (RfxWeatherOn() && _SrcBlend == 1.0 && _DstBlend == 0.0)
+                    {
+                        float3 sunRawW = (_ShadowLit > 0.5 ? shadow : 1.0) * RfxMapShadow(P) * rad * _RfxSunColor.rgb;
+                        colour = RfxWeatherObject(colour, float4(0, 0, 0, 1), P, N, -V, ambient, sunRawW, RfxWeatherReflection(reflect(-V, N), 0.35), 1.0, 0.6);
+                    }
+                #endif
                 #endif
                 }
             #if defined(_RFX_ENHANCED)
                 // prelit / baked templates keep their light; the AO only grounds them (not the light sources: modes 1, 9, 12, 18, 19, 26)
                 if (!rfxLit && _Mode > 1.5 && !(_Mode > 8.5 && _Mode < 9.5) && !(_Mode > 17.5 && _Mode < 19.5) && !(_Mode > 25.5 && _Mode < 26.5)) colour *= lerp(1.0, rfxOcc.r, _RfxEnhParams.z);
+                // WEATHER on what has no light to dim (prelit scenery, backdrops, banners, the unlit Alive programs): the clouds' share of
+                // its baked light, snow on its upward faces, the rain's darkening (ReflexWeather.hlsl RfxWeatherPrelit). Not what gives
+                // light itself: the light sources (modes 1, 9, 18, 19, 26; 12 has returned) and everything additive (glows, beams).
+                {
+                    bool wxPrelit = !rfxLit && !(_Mode > 0.5 && _Mode < 1.5) && !(_Mode > 8.5 && _Mode < 9.5) && !(_Mode > 17.5 && _Mode < 19.5)
+                                    && !(_Mode > 25.5 && _Mode < 26.5) && !(_Mode > 22.5 && _Mode < 23.5 && _PrelitPower > 1.01)   // (23 brighter than its texture: the arena lights)
+                                    && !(_DstBlend > 0.5 && _DstBlend < 1.5);
+                    float3 wxN = i.normalWS * rsqrt(max(dot(i.normalWS, i.normalWS), 1e-12));
+                #if defined(_ALIVE_VM) || defined(_ALIVE_VM_GENERAL)
+                    // (no branch in the Alive programs' variants, as above; the function is exact without weather)
+                    float3 wxP = RfxWeatherPrelit(colour, P, wxN, 1.0);
+                    colour = wxPrelit ? wxP : colour;
+                #else
+                    [branch] if (wxPrelit && RfxWeatherOn()) colour = RfxWeatherPrelit(colour, P, wxN, 1.0);
+                #endif
+                }
             #endif
 
             #if defined(_ALPHATEST_ON)
                 AlphaTest(alpha);
+            #endif
+            #if defined(_RFX_GROUND_TRACKS)
+                // MESH GROUND: the tyre track square (Rendering/ReflexRTBump.cs: the ribbons alone, white where there is none), multiplied in
+                // as the heightfield multiplies its track pass; by world x / z, so only faces that look up take it (a top-down picture smears
+                // down a cliff), fading out over the band at the square's edge
+                if (_RfxGroundTracksRect.z > 0.0)
+                {
+                    float2 guv = (P.xz - _RfxGroundTracksRect.xy) * _RfxGroundTracksRect.z;
+                    float2 gedge = min(guv, 1.0 - guv) / max(_RfxGroundTracksRect.w * _RfxGroundTracksRect.z, 1e-5);
+                    float gw = saturate(min(gedge.x, gedge.y)) * smoothstep(0.5, 0.8, i.normalWS.y * rsqrt(max(dot(i.normalWS, i.normalWS), 1e-12)));
+                    // the track texture is data, not a colour (the heightfield's rut tint, ReflexTerrain.shader): red the brightness
+                    // (saturate(r + 0.5)), green how much of the ground stays (the rest goes to the dark: _RfxGroundTracksParams.x, a neutral
+                    // grey, so the brown dirt keeps its hue), blue the rut depth (not a colour: multiplied in, it made the trail orange)
+                    float3 gt = SAMPLE_TEXTURE2D(_RfxGroundTracks, sampler_RfxGroundTracks, saturate(guv)).rgb;
+                    float gm = saturate(gt.r + 0.5) * lerp(_RfxGroundTracksParams.x, 1.0, gt.g);
+                    colour *= lerp(1.0, gm, gw);
+                }
             #endif
                 colour = colour * i.fog.w + i.fog.rgb;
                 float outAlpha = (_RfxFadeOpaque > 0.5 ? 1.0 : alpha) * _RfxModelAlpha;

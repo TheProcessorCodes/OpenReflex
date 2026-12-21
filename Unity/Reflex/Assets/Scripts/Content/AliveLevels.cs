@@ -229,12 +229,15 @@ namespace Reflex.Port.Content
         public Vector3 centre, half; public Vector3Int grid, atlas;
         public float lightScale = 1f;
         public Texture3D o, s, x, y, z;
+        public Texture3D os, xyz;   // the OpenGL texture budget's packing of the same volumes (Rendering/ReflexTextureBudget.cs)
 
         static readonly int AliveId = Shader.PropertyToID("_RfxAlive");
         static readonly int CentreId = Shader.PropertyToID("_RfxAliveBounceCentre"), HalfId = Shader.PropertyToID("_RfxAliveBounceHalf"),
                             DimsId = Shader.PropertyToID("_RfxAliveBounceDims");
         static readonly int OId = Shader.PropertyToID("_RfxAliveBounceO"), SId = Shader.PropertyToID("_RfxAliveBounceS"),
                             XId = Shader.PropertyToID("_RfxAliveBounceX"), YId = Shader.PropertyToID("_RfxAliveBounceY"), ZId = Shader.PropertyToID("_RfxAliveBounceZ");
+        static readonly int OSId = Shader.PropertyToID("_RfxAliveBounceOS"), XYZId = Shader.PropertyToID("_RfxAliveBounceXYZ"),
+                            AtlasId = Shader.PropertyToID("_RfxAliveBounceAtlas");
 
         /// Reads an ABNC sidecar (any thread): the raw bytes split into the five volumes; Upload creates the textures (main thread).
         public static AliveBounce Read(string path, float lightScale, out byte[][] volumes)
@@ -267,6 +270,7 @@ namespace Reflex.Port.Content
                 var t = new Texture3D(d.x, d.y, d.z, f, false) { name = name, wrapMode = TextureWrapMode.Clamp, filterMode = filter, hideFlags = HideFlags.DontSave };
                 t.SetPixelData(data, 0); t.Apply(false, true); return t;
             }
+            if (Reflex.Port.Rendering.ReflexTextureBudget.On) { UploadPacked(volumes, T); return; }
             o = T(grid, TextureFormat.RGBAHalf, volumes[0], "Alive bounce indirection O", FilterMode.Point);
             s = T(grid, TextureFormat.RGBAHalf, volumes[1], "Alive bounce indirection S", FilterMode.Point);
             // the brick atlases hold gamma-encoded light (8-bit, A8R8G8B8): sampled as sRGB, i.e. decoded before the bilinear filter
@@ -278,7 +282,34 @@ namespace Reflex.Port.Content
             x = G(atlas, volumes[2], "Alive bounce X"); y = G(atlas, volumes[3], "Alive bounce Y"); z = G(atlas, volumes[4], "Alive bounce Z");
         }
 
-        public void Release() { foreach (var t in new[] { o, s, x, y, z }) if (t) UnityEngine.Object.Destroy(t); o = s = x = y = z = null; }
+        /// The OpenGL texture budget (Shaders/ReflexCommon.hlsl RfxAliveBounce): O and S side by side along x (rows of 2 x grid.x texels, O's
+        /// row then S's), X, Y and Z stacked along the depth, each atlas with a copy of its first slice before it and of its last after it.
+        void UploadPacked(byte[][] volumes, Func<Vector3Int, TextureFormat, byte[], string, FilterMode, Texture3D> T)
+        {
+            int row = grid.x * 8, rows = grid.y * grid.z;   // RGBAHalf
+            var osData = new byte[2 * row * rows];
+            for (int r = 0; r < rows; r++)
+            {
+                Buffer.BlockCopy(volumes[0], r * row, osData, 2 * r * row, row);
+                Buffer.BlockCopy(volumes[1], r * row, osData, 2 * r * row + row, row);
+            }
+            os = T(new Vector3Int(2 * grid.x, grid.y, grid.z), TextureFormat.RGBAHalf, osData, "Alive bounce indirection O + S", FilterMode.Point);
+            int slice = atlas.x * atlas.y * 4, depth = atlas.z, slab = depth + 2;
+            var xyzData = new byte[3 * slab * slice];
+            for (int k = 0; k < 3; k++)
+            {
+                var v = volumes[2 + k]; int at = k * slab * slice;
+                Buffer.BlockCopy(v, 0, xyzData, at, slice);                                  // the first slice again
+                Buffer.BlockCopy(v, 0, xyzData, at + slice, depth * slice);
+                Buffer.BlockCopy(v, (depth - 1) * slice, xyzData, at + (depth + 1) * slice, slice);   // the last slice again
+            }
+            var t = new Texture3D(atlas.x, atlas.y, 3 * slab, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, UnityEngine.Experimental.Rendering.TextureCreationFlags.None) { name = "Alive bounce X + Y + Z", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.DontSave };
+            t.SetPixelData(xyzData, 0); t.Apply(false, true); xyz = t;
+        }
+
+        bool Bound => o || os;
+
+        public void Release() { foreach (var t in new[] { o, s, x, y, z, os, xyz }) if (t) UnityEngine.Object.Destroy(t); o = s = x = y = z = os = xyz = null; }
 
         /// The colour grade of an Alive level (ColorLUTEntity; the ALUT sidecar of alive_textures.convert_color_lut): 'ALUT', 1, 32,
         /// then 32^3 RGBA8, red along x, green along y, blue along z. PostProcessMBColorLUTPS samples it with the tonemapped display
@@ -309,13 +340,19 @@ namespace Reflex.Port.Content
         /// The Alive globals for one level (a Reflex level: off). sideLights / bounceColour: the AmbientDirectionalLight flags.
         public static void ApplyGlobals(bool alive, bool sideLights, bool bounceColour, AliveBounce bounce)
         {
-            bool vol = alive && bounce != null && bounce.o;
+            bool vol = alive && bounce != null && bounce.Bound;
             Shader.SetGlobalVector(AliveId, new Vector4(alive ? 1 : 0, sideLights ? 1 : 0, bounceColour ? 1 : 0, vol ? 1 : 0));
             if (!vol) return;
             float ms = Reflex.Port.RxCore.RxMapScale.Current;   // MAP SCALE: the bounce volume's box in the scaled world
             Shader.SetGlobalVector(CentreId, bounce.centre * ms);
             Shader.SetGlobalVector(HalfId, bounce.half * ms);
             Shader.SetGlobalVector(DimsId, new Vector4(bounce.grid.x, bounce.grid.y, bounce.grid.z, bounce.lightScale));
+            if (bounce.os)
+            {
+                Shader.SetGlobalTexture(OSId, bounce.os); Shader.SetGlobalTexture(XYZId, bounce.xyz);
+                Shader.SetGlobalVector(AtlasId, new Vector4(bounce.atlas.z, 0, 0, 0));
+                return;
+            }
             Shader.SetGlobalTexture(OId, bounce.o); Shader.SetGlobalTexture(SId, bounce.s);
             Shader.SetGlobalTexture(XId, bounce.x); Shader.SetGlobalTexture(YId, bounce.y); Shader.SetGlobalTexture(ZId, bounce.z);
         }

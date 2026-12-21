@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Reflex.Port.Content;
 using Reflex.Port.Hud;
@@ -40,6 +41,7 @@ namespace Reflex.Port.OriginalWorld
     // proportion to the folder; ONLY: always). Everything above stays the game's: when the entry comes up, the fade-in over the activity's transition time on the
     // first one, the pause duck, the 1 s fade-out at the race's end, the next entry when the song has played out. The scenario scores stay the game's. N skips
     // to the next entry (Skip); the NOW PLAYING pop-up (Hud/ReflexNowPlaying) names each song once the fade-in has made it audible.
+    // The pause page's SOUNDTRACK (OpenFrontEnd/OwnRacePause.ShowSoundtrack) skips too, and plays a chosen song now (Choices, Choose): the playlist goes on after it.
     //
     // Everything is read from the player's Reflex install at run time: the track list and titles from the BXML, each track's MPEG
     // stream is cut out of its FSB bank into a .mp3 in ReflexInstall.CacheDir the first time it is played and streamed by Unity's
@@ -60,6 +62,8 @@ namespace Reflex.Port.OriginalWorld
         public string[] titles = new string[0];
         [Range(0, 1)] public float volume = 0.6f;
         public bool playing = true;
+        static bool Streamer => Reflex.Port.Options.ReflexSettings.StreamerMode;
+        bool streamerMuted;
         [Tooltip("Follow the game's own MusicPlayer when an original world runs (its playlist, start delay, transitions).")]
         public bool followGame = true;
         /// The ride is in the front end's own world (the garage's TEST RIDE, the load arena: OriginalWorldRuntime.CreateOpen): the
@@ -142,6 +146,9 @@ namespace Reflex.Port.OriginalWorld
         {
             if (Keyboard.current != null && Keyboard.current.mKey.wasPressedThisFrame && !OriginalOnboardAdjust.KeyboardCaptured) { playing = !playing; if (!playing && source) source.Stop(); }
             if (!source) return;
+            // STREAMER MODE (ReflexSettings.StreamerMode): nothing of the music is heard, whatever MUSIC / M say; back when it is switched off
+            if (Streamer) { if (!source.mute) { source.mute = true; streamerMuted = true; } }
+            else if (streamerMuted) { streamerMuted = false; source.mute = false; }
             // pause ducking: DuckedPercentageWhenPaused over DuckTime (the original's channel ramp 0x8048f0)
             float duckTo = AudioListener.pause && channel != null && channel.duckWhenPaused > 0 ? 1f - channel.duckWhenPaused : 1f;
             float rate = channel != null && channel.duckTime > 0 ? Mathf.Max(channel.duckWhenPaused, 0.01f) / channel.duckTime : 1000f;
@@ -163,7 +170,8 @@ namespace Reflex.Port.OriginalWorld
             FindGame();
             if (FollowingGame) { FollowGame(); return; }
             if (uiWorld) { if (source.isPlaying) source.Stop(); return; }   // the game's jukebox never runs in the front end's world (no shuffle of our own)
-            if (order.Length == 0 || loading || !playing || source.isPlaying || Time.time < startAt) return;
+            if (order.Length == 0 || loading || !playing || Streamer || source.isPlaying || Time.time < startAt) return;
+            if (InOrder && tracks.Length == 0 && NextInQueue() is Choice next) { StartCoroutine(PlayRuntime(next.song == null ? next.track : 0, next.song, true, true)); return; }   // IN ORDER
             // (w-fb-hud) the launch's shuffle bag of the whole list (ReflexShuffleBag: no repeat before every track played, across races)
             int tr = ReflexMusicBags.Get(ReflexMusicBags.RaceOffline).Next(order.Length);
             if (tr < 0) return;
@@ -276,7 +284,7 @@ namespace Reflex.Port.OriginalWorld
                 {
                     var clip = DownloadHandlerAudioClip.GetContent(req); clip.name = t.title;
                     var old = current; current = clip;
-                    if (source) { deck.Stop(); source.clip = clip; source.timeSamples = 0; source.Play(); NowPlaying = t.title; playedOnce = false; customNow = null; }
+                    if (source) { deck.Stop(); source.clip = clip; source.timeSamples = 0; source.Play(); NowPlaying = t.title; playedOnce = false; customNow = null; playingTrack = -1; }
                     if (old) Destroy(old);
                 }
             }
@@ -289,7 +297,7 @@ namespace Reflex.Port.OriginalWorld
             Poll();
             while (polled.TryDequeue(out var s)) Observe(s);
             if (info == null) return;
-            if (!playing) { if (source.isPlaying) source.mute = true; return; }
+            if (!playing || Streamer) { if (source.isPlaying) source.mute = true; return; }
             source.mute = false;
             if (!jukebox || fadingOut || loading) return;
             // a track played out: the next entry of the game's playlist (006771b0: position + 1, wrapping)
@@ -316,6 +324,7 @@ namespace Reflex.Port.OriginalWorld
         /// SKIP SONG (N): the next playlist entry now (the game's playlist while its jukebox runs, else the shuffle). False when nothing plays.
         public bool Skip()
         {
+            if (source && playing && !Streamer && !loading && info != null && Waiting) { StartWaiting(); PlayGame(game.requested, true, WaitingFadeIn); return true; }   // (the music now)
             if (!source || !playing || loading || !source.clip) return false;
             if (FollowingGame)
             {
@@ -330,6 +339,104 @@ namespace Reflex.Port.OriginalWorld
             return true;
         }
 
+        // ---- SOUNDTRACK (the pause page, OwnRacePause.ShowSoundtrack): every song there is, the one playing, and a chosen one played now
+        /// A song the SOUNDTRACK page offers: one of Reflex's tracks (track, an info.tracks index) or a song of Mods/Music (song).
+        public sealed class Choice { public string key, title, artist, source; public int track = -1; public ReflexSong song; }
+        int playingTrack = -1;   // the info.tracks index of Reflex's track playing now (-1: a song of Mods/Music, a score, nothing)
+
+        /// Something is heard now (a song playing, not faded out, the music on).
+        public bool Audible => source && source.clip && source.isPlaying && !source.mute && playing && Ramp > 0.01f;
+        /// The Choice.key of what plays now (null: nothing the page offers, e.g. a scenario score).
+        public string NowKey => !Audible ? null : customNow != null ? "song:" + customNow.path
+            : playingTrack >= 0 && info != null && playingTrack < info.tracks.Count ? "track:" + info.tracks[playingTrack].bank : null;
+
+        /// Reflex's own tracks, then every song of Mods/Music (the Alive and Untamed soundtracks, YOUR MUSIC), whatever OPTIONS > AUDIO says:
+        /// a choice is the player's own.
+        public List<Choice> Choices()
+        {
+            var list = new List<Choice>();
+            if (tracks.Length > 0) return list;   // (the offline override: test scenes)
+            if (info != null)
+                for (int i = 0; i < info.tracks.Count; i++)
+                {
+                    var t = info.tracks[i];
+                    list.Add(new Choice { key = "track:" + t.bank, track = i, title = string.IsNullOrWhiteSpace(t.song) ? t.title : t.song, artist = t.artist, source = ReflexSong.SourceGame });
+                }
+            foreach (var s in ReflexCustomMusic.Songs) list.Add(new Choice { key = "song:" + s.path, song = s, title = s.title, artist = s.artist, source = s.source });
+            return list;
+        }
+
+        /// The game's jukebox is set up and counts its start delay down (no song yet): SKIP SONG and a choice start the music now.
+        bool Waiting => FollowingGame && !jukebox && game != null && game.mode == 2 && game.requested >= 0 && (game.flags & 8) == 0;
+        const float WaitingFadeIn = 2f;
+        void StartWaiting()
+        {
+            jukebox = true; fadingOut = false; gamePosition = game.position; scorePlaying = -1; scoreFading = false;
+            Debug.Log($"[Music] the soundtrack started now ({game.delay:F0} s of the start delay left)");
+        }
+
+        // PLAY ORDER: SHUFFLE (the game's playlist and the shuffle, as ever) or IN ORDER: the page's list, one song after another, wrapping
+        /// The songs play one after another in the SOUNDTRACK page's list (saved); false: shuffled.
+        public static bool InOrder { get => Reflex.Port.Options.ReflexSave.GetInt("Music.InOrder", 0) == 1; set => Reflex.Port.Options.ReflexSave.SetInt("Music.InOrder", value ? 1 : 0); }
+        static List<string> s_listOrder;   // SHUFFLE LIST: the list's order (keys, this launch); null: Reflex's tracks, then the songs as found
+        static string s_lastKey;           // the last song started (this launch): IN ORDER goes on after it, in the next race too
+        int queueFails;
+
+        /// The songs that may play now (OPTIONS > AUDIO > SOUNDTRACK and YOUR MUSIC, ReflexCustomMusic.Pool), in the page's order.
+        public List<Choice> Queue()
+        {
+            var pool = ReflexCustomMusic.Pool(out bool gameTracks);
+            var paths = new HashSet<string>(pool.Select(x => x.path), StringComparer.OrdinalIgnoreCase);
+            var list = Choices().Where(c => c.song != null ? paths.Contains(c.song.path) : gameTracks).ToList();
+            if (s_listOrder == null) return list;
+            var rank = new Dictionary<string, int>();
+            for (int i = 0; i < s_listOrder.Count; i++) rank[s_listOrder[i]] = i;
+            return list.OrderBy(c => rank.TryGetValue(c.key, out int r) ? r : int.MaxValue).ToList();   // (stable: songs found since keep their order, last)
+        }
+
+        /// SHUFFLE LIST: the list in a new random order (what IN ORDER plays next follows it).
+        public static void ShuffleList(IList<Choice> list)
+        {
+            var keys = list.Select(c => c.key).ToList();
+            var r = new System.Random();
+            for (int i = keys.Count - 1; i > 0; i--) { int j = r.Next(i + 1); (keys[i], keys[j]) = (keys[j], keys[i]); }
+            s_listOrder = keys;
+        }
+
+        Choice NextInQueue()
+        {
+            var q = Queue();
+            if (q.Count == 0) return null;
+            int i = s_lastKey != null ? q.FindIndex(c => c.key == s_lastKey) : -1;
+            return q[(i + 1) % q.Count];
+        }
+
+        /// Why a song cannot be chosen now (null: it can).
+        public string WhyNotChoose()
+        {
+            if (!source || tracks.Length > 0 || uiWorld) return "No soundtrack plays in this ride.";
+            if (Streamer) return "STREAMER MODE is on: no music is heard.";
+            if (!playing) return "The music is off: M turns it back on.";
+            if (info == null) return LoadError != null ? "The soundtrack could not be read from the install." : "The soundtrack is loading…";
+            if (loading) return "A song is loading…";
+            if (FollowingGame && (!jukebox || fadingOut) && !Waiting) return "The soundtrack starts once the event is under way.";
+            return null;
+        }
+
+        /// Plays c now in place of the song playing; when it has played out the playlist goes on as before (the game's next entry, or the
+        /// shuffle). False when nothing can be chosen now (WhyNotChoose).
+        public bool Choose(Choice c)
+        {
+            if (c == null || WhyNotChoose() != null) return false;
+            if (c.song == null && (c.track < 0 || c.track >= info.tracks.Count)) return false;
+            if (Waiting) { StartWaiting(); RampTo(1f, WaitingFadeIn); }   // (the chosen song stands for the jukebox's first entry)
+            skipping = true;   // (the NOW PLAYING pop-up at once, as a skip)
+            Debug.Log("[Music] SOUNDTRACK: " + (c.song != null ? c.song.Label : info.tracks[c.track].title) + " chosen");
+            StartCoroutine(PlayRuntime(c.song == null ? c.track : Math.Max(0, playingTrack), c.song, true));
+            if (!FollowingGame) startAt = 0f;
+            return true;
+        }
+
         void Observe(GameState s)
         {
             var prev = game; game = s;
@@ -338,6 +445,15 @@ namespace Reflex.Port.OriginalWorld
             if (s.banks.Length > 0) gameBanks = s.banks;
             if (!jukebox)
             {
+                // PRACTICE (no intro, no score, endless): the jukebox's first entry at once, not after the activity's start delay (Supercross 30 s,
+                // then a 30 s fade-in from silence: nearly a minute without music). Mode 2 is only ever set by a new jukebox (rx_music_jukebox), whose
+                // requested entry (+0x1d0) is its own
+                if (Practice() && s.mode == 2 && s.requested >= 0 && (s.flags & 8) == 0)
+                {
+                    jukebox = true; fadingOut = false; gamePosition = s.position; scorePlaying = -1; scoreFading = false;
+                    PlayGame(s.requested, true, PracticeFadeIn);
+                    return;
+                }
                 // the jukebox's first track: requested, its delay over, its package load begun (+0x1d4 set). Again after an ended jukebox (the
                 // next moto of a series event, a restart): only once the new delay ran out (+0x1d8; a +0x1d4 the stop left is not the new track)
                 if (s.mode == 2 && s.current >= 0 && (s.flags & 8) == 0 && (!fadingOut || s.delay <= 0f))
@@ -377,10 +493,28 @@ namespace Reflex.Port.OriginalWorld
         /// The tracks this launch played in races, in order (info.tracks indices; w-fb-hud's shuffle bag), for tests.
         public readonly List<int> TracksPlayed = new List<int>();
 
-        void PlayGame(int gameIndex, bool first)
+        const float PracticeFadeIn = 2f;
+        OriginalWorldRuntime practiceOf; float practiceLookAt = -10f;
+        /// The ride is a PRACTICE (a lap race or a waypoint practice made endless, practice.h).
+        bool Practice()
+        {
+            if (!practiceOf && Time.unscaledTime - practiceLookAt > 1f) { practiceLookAt = Time.unscaledTime; practiceOf = runtime ? runtime : FindAnyObjectByType<OriginalWorldRuntime>(); }
+            return practiceOf && (practiceOf.IsPractice || practiceOf.IsWaypointPractice);
+        }
+
+        void PlayGame(int gameIndex, bool first, float fadeIn = -1f)
         {
             int requested = TrackOf(gameIndex);
             if (requested < 0) return;
+            // IN ORDER (the SOUNDTRACK page): the entry plays the song after the last one in the page's list (the game's playlist only says WHEN)
+            if (InOrder && NextInQueue() is Choice next)
+            {
+                playingGameTrack = gameIndex; GameTracksPlayed.Add(gameIndex);
+                if (first) FirstRamp(fadeIn);
+                Debug.Log($"[Music] the game's entry {gameIndex} -> IN ORDER: {next.key}{(first ? $", fade-in {rampTime:F0} s" : "")}");
+                StartCoroutine(PlayRuntime(next.song == null ? next.track : Math.Max(0, requested), next.song, true, true));
+                return;
+            }
             // (w-fb-hud) WHICH track: the launch's race bag over the whole soundtrack, from the tracks of the game's playlist (the level's); the
             // game's own pick (its generator restarts with every race session: the same songs in the same order) only says WHEN one starts
             var allowed = new HashSet<int>();
@@ -395,9 +529,17 @@ namespace Reflex.Port.OriginalWorld
             // engine enum (its names: the table at 009d8428, MusicAudioMap's tag order)
             int ai = game?.activity ?? -1;
             string act = ai >= 0 && ai < ActivityNames.Length ? ActivityNames[ai] : ActivityName;
-            if (first) RampTo(1f, info.transitionTime.TryGetValue(act, out float tt) && tt > 0 ? tt : 0.001f);
+            if (first) FirstRamp(fadeIn);
             Debug.Log($"[Music] the game's entry {gameIndex} (track {requested}) -> the bag's track {t} ({bank}) {info.tracks[t].title}{(first ? $", fade-in {rampTime:F0} s ({act})" : "")}, playlist [{string.Join(",", gamePlaylist)}] position {gamePosition}, {allowed.Count} allowed");
             StartCoroutine(PlayRuntime(t));
+        }
+
+        // 00677920: the channel silent (the first jukebox track) -> fade in over ActivityTransitionTimes of the activity (fadeIn >= 0: that instead)
+        void FirstRamp(float fadeIn)
+        {
+            int ai = game?.activity ?? -1;
+            string act = ai >= 0 && ai < ActivityNames.Length ? ActivityNames[ai] : ActivityName;
+            RampTo(1f, fadeIn >= 0f ? Mathf.Max(0.001f, fadeIn) : info.transitionTime.TryGetValue(act, out float tt) && tt > 0 ? tt : 0.001f);
         }
 
         void Prepare(int track)
@@ -407,11 +549,14 @@ namespace Reflex.Port.OriginalWorld
             nextTrack = track; nextFile = Task.Run(() => ReflexMusic.Extract(t, cacheDir));
         }
 
-        IEnumerator PlayRuntime(int track)
+        // pinned: the pause page's SOUNDTRACK choice (Choose): song, or the game's track when song is null; a chosen song that cannot be played
+        // leaves the music as it was (it does not give way to a track the player did not ask for)
+        // queued: IN ORDER's next song (one that cannot be played gives way to the one after it)
+        IEnumerator PlayRuntime(int track, ReflexSong song = null, bool pinned = false, bool queued = false)
         {
             loading = true;
             // YOUR MUSIC: a song of Mods/Music stands in for this entry (the cues around it stay the game's); one that cannot be played gives way to the game's track
-            var mine = ReflexCustomMusic.PickForSlot(FollowingGame && gamePlaylist.Length > 0 ? gamePlaylist.Length : info != null ? info.tracks.Count : 0);
+            var mine = pinned ? song : ReflexCustomMusic.PickForSlot(FollowingGame && gamePlaylist.Length > 0 ? gamePlaylist.Length : info != null ? info.tracks.Count : 0);
             if (mine != null)
             {
                 AudioClip mineClip = null;
@@ -422,7 +567,7 @@ namespace Reflex.Port.OriginalWorld
                     if ((playing || FollowingGame) && source && !(FollowingGame && fadingOut))
                     {
                         deck.Play(mineClip, mine.Label); NowPlaying = mine.Label; playedOnce = true;
-                        customNow = mine; ReflexCustomMusic.Played(mine);
+                        customNow = mine; playingTrack = -1; ReflexCustomMusic.Played(mine); s_lastKey = "song:" + mine.path; queueFails = 0;
                         Debug.Log($"[Music] your music: {mine.Label} ({mineClip.length:F0} s) in place of the game's track {track}");
                         ReflexNowPlaying.Notify(mine, skipping, () => Ramp); skipping = false;
                     }
@@ -431,6 +576,12 @@ namespace Reflex.Port.OriginalWorld
                     yield break;
                 }
                 ReflexCustomMusic.Failed(mine);
+                if (pinned)
+                {
+                    skipping = false; loading = false;
+                    if (queued && queueFails++ < 8) { s_lastKey = "song:" + mine.path; if (NextInQueue() is Choice n) StartCoroutine(PlayRuntime(n.song == null ? n.track : track, n.song, true, true)); }
+                    yield break;
+                }
             }
             if (nextTrack != track) Prepare(track);
             var file = nextFile;
@@ -447,7 +598,7 @@ namespace Reflex.Port.OriginalWorld
                 var old = current; current = clip;
                 if ((playing || FollowingGame) && source && !(FollowingGame && fadingOut))
                 {
-                    deck.Play(clip, t.title); NowPlaying = t.title; playedOnce = true; customNow = null;
+                    deck.Play(clip, t.title); NowPlaying = t.title; playedOnce = true; customNow = null; playingTrack = track; s_lastKey = "track:" + t.bank; queueFails = 0;
                     ReflexNowPlaying.Notify(GameSong(t), skipping, () => Ramp); skipping = false;
                 }
                 if (old) Destroy(old);

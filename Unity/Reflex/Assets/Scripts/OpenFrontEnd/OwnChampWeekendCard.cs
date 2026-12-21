@@ -200,7 +200,7 @@ namespace Reflex.Port.OpenFrontEnd
             {
                 var row = OwnRaceResults.BoardRow(scroll, spec, spec.rows[i]);
                 row.name = "cw-row-" + i;
-                var r = row; row.RegisterCallback<FocusInEvent>(_ => scroll.ScrollTo(r));
+                var r = row; row.RegisterCallback<FocusInEvent>(_ => OuUi.ScrollToFocused(scroll, r));
                 if (spec.rows[i].you) local = row;
                 if (v.riders[i].status == "OUT") row.AddToClassList("ou-cw-out");
                 rows.Add(row);
@@ -237,7 +237,7 @@ namespace Reflex.Port.OpenFrontEnd
                 }
                 if (status) cells.Add(r.status ?? "");
                 cells.Add(v.judged ? r.total.ToString("0.00", CultureInfo.InvariantCulture) : r.points.ToString(CultureInfo.InvariantCulture));
-                spec.rows.Add(new OwnResultsRow { slot = i, rank = i + 1, name = (r.name ?? "").ToUpperInvariant(), you = r.local, cells = cells.ToArray() });
+                spec.rows.Add(new OwnResultsRow { slot = i, rank = i + 1, name = (r.name ?? "").ToUpperInvariant(), nation = r.nation, you = r.local, cells = cells.ToArray() });
             }
             return spec;
         }

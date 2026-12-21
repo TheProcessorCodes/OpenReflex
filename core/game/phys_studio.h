@@ -37,6 +37,22 @@ void  rx_ps_vehicle_begin(rx_addr spec);                    /* VehicleFactory_Cr
 void  rx_ps_vehicle_end(rx_addr spec);                      /* its end (spec +0xc4 = the vehicle) */
 float rx_ps_grip(uint32_t material, rx_addr vehicle, float k);   /* 00461680's material value k */
 float rx_ps_drag(uint32_t material, float k);                    /* 00461760's factor k */
+/* CRASHES (port addition, issue 157): the WreckChecker's thresholds (006373e0: the table 0x009c4c00 / 0x009c4c60) and the wreck
+ * recovery ("reflex save") window, as factors of the original's. A sensitivity s divides a group's thresholds (2 = a crash at half
+ * the load / angle); the reflex factor multiplies the recovery window (0 = the rider falls at once, no arrows). 1 is the original.
+ * For the local players' riders, or every rider with all_vehicles; never in the MotoSkills tutorials (the wreck avoidance lesson
+ * needs the original's). */
+enum { RX_PS_WRECK_IMPACT, RX_PS_WRECK_PITCH, RX_PS_WRECK_ROLL, RX_PS_WRECK_YAW, RX_PS_WRECK_REFLEX, RX_PS_WRECK_SAVE, RX_PS_WRECK };
+extern int g_rx_ps_wreck_on;     /* a crash value is not 1: the checker asks rx_ps_wreck */
+extern int g_rx_ps_tutorial;     /* the session runs the tutorials (api/tutorial_session.inc) */
+float rx_ps_wreck(int which, rx_addr vehicle);              /* the factor for this vehicle's rider (1: the original; a sensitivity of 0: never) */
+/* REFLEX SAVE (crash value `save`, 1 = on, 0 = off; port addition, issue 157): with it off a wreck the rider could have saved with the
+ * reflex stick (a weight above the checker's "negligible") does not start at all: no arrows, no fall, the rider rides on. A wreck past
+ * the outer limit (no save in the original either) still throws the rider. The same riders as every crash value. */
+int   rx_reflex_save_off(rx_addr vehicle);                  /* 1: this vehicle's rider has the reflex save off */
+/* a crash value was set in this session (now or earlier; a revert included): its laps carry RX_LAP_MOD_CRASHES and are never kept */
+int   rx_ps_crashes_changed(void);
+extern int g_rx_ps_wreck_tainted;                           /* (rx_session_create clears it) */
 int   rx_ps_records_off(void);
 void  rx_ps_guard(void);                                   /* before each frame: a local vehicle the config made diverge gets the file's values back */                              /* a config with changes is set: no offline records / highlights */
 
@@ -45,9 +61,16 @@ void  rx_ps_guard(void);                                   /* before each frame:
  * same place and the same record layout as the original's reader 0043a560 fills: the file's registered names, case-insensitive; a
  * name the file lacks keeps the class file's value; names the original does not register are ignored), for the LOCAL players' vehicles
  * of one VehicleModelId. The vehicle then reports its own physics class (rx_ps_class_of_sim: RX_VP_MX50 / RX_VP_MX650F). Nothing is
- * active until a session sets one (rx_session_vehicle_physics). */
-enum { RX_VP_MX50 = RX_PS_CLASSES, RX_VP_MX650F, RX_VP_ATV1000, RX_VP_CLASS_END };   /* 9, 10 motorcycles (the mx table); 11 an ATV (the atv table) */
-#define RX_VP_MAX 4
+ * active until a session sets one (rx_session_vehicle_physics). OPEN REFLEX tunes the 50cc and the ATV 1000 as they are read (phys_studio.c
+ * k_vp_tune: the Reflex class file's air records, more torque, the 50cc's taller final drive; ALIVE_BIKES.md "Tune"). */
+/* UNTAMED CLASSES (port addition, core/plan/UNTAMED_VEHICLES.md): the same call takes machine files: a file of Reflex's truck2WD_vehicle /
+ * buggy_vehicle schema (the Buggy / TrophyTruck table 004af510, 98 records) that the importer makes for an MX vs ATV Untamed trophy truck /
+ * buggy, written over a local player's Pro 2 truck (the class file truck2WD_vehicle, not the Pro Lite's) / Super Buggy (buggy_vehicle) of
+ * that VehicleModelId. Read as it is: no tune. The chassis collision proxy and the model hierarchy stay the Reflex slot's. */
+enum { RX_VP_MX50 = RX_PS_CLASSES, RX_VP_MX650F, RX_VP_ATV1000,   /* 9, 10 motorcycles (the mx table); 11 an ATV (the atv table) */
+       RX_VP_UX_TROPHY, RX_VP_UX_BUGGY,                           /* 12 root type "truck2WD" over RX_PS_TRUCK2WD; 13 "buggy" over RX_PS_BUGGY */
+       RX_VP_CLASS_END };
+#define RX_VP_MAX 8
 int   rx_vp_set(int32_t vehicle_model, int32_t cls, const uint8_t* bxml, uint32_t size, char* report, uint32_t cap);   /* records read, < 0 refused */
 void  rx_vp_clear(void);
 int   rx_vp_set_nodes(int32_t vehicle_model, const char* text);   /* the bike's own hierarchy rest locals (after rx_vp_set); nodes read, < 0 none */

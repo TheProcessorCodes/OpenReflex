@@ -554,7 +554,14 @@ namespace Reflex.Port.FrontEnd
             {
                 string action = n.keyMap.Replace("MapKey_UI_", "");
                 bool pad = UnityEngine.InputSystem.Gamepad.current != null;
-                if (pad && Pad.TryGetValue(action, out var sn) && fe.assets.data.Atlas("BaseLocalized", "ControllerButtons").TryGetValue(sn, out var sp))
+                Texture2D psPic = pad && Reflex.Port.OpenFrontEnd.OuGlyphs.PlayStationPad ? Reflex.Port.OpenFrontEnd.OuGlyphs.PsPicture(action) : null;
+                if (psPic)
+                {   // a PlayStation pad: its own button (Textures/Ps*.png)
+                    n.image.texture = psPic; n.image.uvRect = new Rect(0, 0, 1, 1); n.image.Dirty();
+                    if (n.keyText) n.keyText.Text = "";
+                    n.hideArt = false;
+                }
+                else if (pad && Pad.TryGetValue(action, out var sn) && fe.assets.data.Atlas("BaseLocalized", "ControllerButtons").TryGetValue(sn, out var sp))
                 {
                     n.image.texture = OriginalUiAssets.Texture(fe.assets.data.TextureKeyOf("BaseLocalized", sp.texture));
                     n.image.uvRect = new Rect(sp.u0, 1f - sp.v1, sp.u1 - sp.u0, sp.v1 - sp.v0); n.image.Dirty();

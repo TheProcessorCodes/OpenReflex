@@ -6,6 +6,7 @@
 #include "phys_terrain.h"
 #include "world_veh.h"
 #include "world_rider.h"
+#include "map_scale.h"
 
 /* 004669f0 RavenVehicleMotocross::vf47 GetEngineRpm (ECX = vehicle) -> st0: the engine speed B +0x8abc (rad/s) * 9.55 (rpm).
  * On the main thread's 53-bit x87 the float x float product is exact: returned as the exact double. */
@@ -81,7 +82,8 @@ void rx_moto_wheel_report(rx_addr v, rx_addr out) {
     SF32(out, 0x64, F32(U32(v, 0x16d4), 0x8a34));
     SU32(out, 0x68, U32(U32(v, 0x16d4), 0x8890) == 0);
     SU32(out, 0x6c, U32(v, 0x1610));
-    if (terrain_contact(U32(U32(v, 0x16d4), 0x8784))) SU32(out, 0x68, 1);
+    /* PORT ADDITION (map_scale.h, MESH GROUND): on a mesh-ground track a wheel on a collision entity keeps its ground flag */
+    if (terrain_contact(U32(U32(v, 0x16d4), 0x8784)) && !rx_ms_mesh_ground()) SU32(out, 0x68, 1);
     rx_addr o = out + 0x70;
     copy16(o, U32(v, 0x16d4) + 0x8a00);
     copy16(o + 0x10, U32(v, 0x16d4) + 0x8a20);
@@ -94,7 +96,7 @@ void rx_moto_wheel_report(rx_addr v, rx_addr out) {
     SF32(o, 0x64, F32(U32(v, 0x16d4), 0x8a30));
     SU32(o, 0x68, U32(U32(v, 0x16d4), 0x89e0) == 0);
     SU32(o, 0x6c, U32(v, 0x160c));
-    if (terrain_contact(U32(U32(v, 0x16d4), 0x8780))) SU32(o, 0x68, 1);
+    if (terrain_contact(U32(U32(v, 0x16d4), 0x8780)) && !rx_ms_mesh_ground()) SU32(o, 0x68, 1);
 }
 RX_FUNCTION(0x00466de0, rx_moto_wheel_report)
 

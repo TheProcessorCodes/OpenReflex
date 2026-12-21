@@ -24,6 +24,8 @@ namespace Reflex.Port.OriginalWorld
         public SkinnedMeshRenderer[] skinnedMeshes;
         // Rigid parts attached to bone transforms (helmet on node 35, goggles on node 36).
         public Renderer[] rigidMeshes;
+        // The gear's further distance LODs, as they are built (Content/ReflexRiderModel.SelectLods): shown and hidden with the gear, not part of the lists above.
+        public readonly System.Collections.Generic.List<Renderer> lodMeshes = new System.Collections.Generic.List<Renderer>();
         // Hierarchy parents of MXRider_Hierarchy (node 0's parent is -1: it hangs off the entity root node 69).
         public int[] boneParents;
         // Bind-pose world matrices of MXRider_Hierarchy, OriginalBoneCount * 16 floats, row-major row-vector.
@@ -41,6 +43,14 @@ namespace Reflex.Port.OriginalWorld
         // matrices: boneCount * 16 floats, each a native-world-space bone transform, row-major (D3D),
         // translation in elements 12..14. Native axes equal Unity axes (left-handed), so no handedness flip.
         // This is exactly the game's WORLD buffer (RiderCharacter +0x22c) rows 0..68.
+        /// Added to every bone's position by ApplyBoneMatrices (world): another rider's driver on a machine .rxmod's own seat
+        /// (RxMachinePose.SeatRider, set before each pose). Zero for every other rider.
+        public Vector3 seatShift;
+        /// A machine .rxmod's steering wheel grips (world, left then right; RxMachinePose.SeatRider, set before each pose): each wrist the
+        /// pose holds near its grip is put on it by ApplyBoneMatrices (the arm by a two-bone IK). handsOn false: every other rider.
+        public bool handsOn; public Vector3 handLeft, handRight;
+        const float HandReach = 1.25f;   // ft: a wrist farther from its grip (a wave at the gate, a wreck) stays as posed
+
         public bool ApplyBoneMatrices(float[] matrices, int boneCount)
         {
             if (!CanUseOriginalPose || matrices == null || boneCount <= 0 || boneCount > bones.Length || matrices.Length < boneCount * 16) return false;
@@ -57,13 +67,22 @@ namespace Reflex.Port.OriginalWorld
                 var right = new Vector3(matrices[o + 0], matrices[o + 1], matrices[o + 2]);
                 var up = new Vector3(matrices[o + 4], matrices[o + 5], matrices[o + 6]);
                 var fwd = new Vector3(matrices[o + 8], matrices[o + 9], matrices[o + 10]);
-                var pos = new Vector3(matrices[o + 12], matrices[o + 13], matrices[o + 14]);
+                var pos = new Vector3(matrices[o + 12], matrices[o + 13], matrices[o + 14]) + seatShift;
                 if (fwd.sqrMagnitude < 1e-12f || up.sqrMagnitude < 1e-12f) continue;
                 bones[i].SetPositionAndRotation(pos, Quaternion.LookRotation(fwd, up));
             }
+            if (handsOn && boneCount >= OriginalBoneCount) { HandOn(39, handLeft); HandOn(10, handRight); }   // (MXRider_Hierarchy: LArmA / LArmB / LWrist, RArmA / RArmB / RWrist)
             HasOriginalPose = true;
             SetProxyVisible(false);
             return true;
+        }
+
+        void HandOn(int upper, Vector3 target)
+        {
+            if (upper + 2 >= bones.Length) return;
+            Transform a = bones[upper], b = bones[upper + 1], c = bones[upper + 2];
+            if (!a || !b || !c || (c.position - target).sqrMagnitude >= HandReach * HandReach) return;
+            var keep = c.rotation; RiderLimbRetarget.TwoBone(a, b, c, target); c.rotation = keep;
         }
 
         // palette: count * 16 floats, palette[i] = inverseBind[i] * world[i] (row-major, row vectors), i.e. the skinning matrix
@@ -98,6 +117,11 @@ namespace Reflex.Port.OriginalWorld
 
         public void ClearOriginalPose() { HasOriginalPose = false; SetProxyVisible(true); }
 
+        /// The gear shown as after a pose (the stand-in hidden), for a rider whose bones are posed directly and never through
+        /// ApplyBoneMatrices: the REPLAY viewer's (a saved replay's models are only ever posed by it; and OnEnable hides the gear again
+        /// whenever the rider's object is shown again).
+        public void ShowPosed() { HasOriginalPose = true; SetProxyVisible(false); }
+
         void EnsureScratch() { if (scratchWorld == null || scratchWorld.Length < OriginalBoneCount * 16) scratchWorld = new float[OriginalBoneCount * 16]; }
 
         // out = a * b for row-major 4x4 matrices stored in flat arrays (out may alias neither input row range in practice).
@@ -125,6 +149,7 @@ namespace Reflex.Port.OriginalWorld
             if (skinnedMesh) skinnedMesh.enabled = !proxyVisible;
             if (skinnedMeshes != null) foreach (var r in skinnedMeshes) if (r) r.enabled = !proxyVisible;
             if (rigidMeshes != null) foreach (var r in rigidMeshes) if (r) r.enabled = !proxyVisible;
+            foreach (var r in lodMeshes) if (r) r.enabled = !proxyVisible;
         }
     }
 }

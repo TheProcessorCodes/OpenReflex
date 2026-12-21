@@ -18,7 +18,7 @@
 //   cost       the second image's arena with the compound's session stays resident while the menus are up: about 120 MB on the
 //              developer's Mac (808 -> 926 MB); no CPU while it waits. Not warmed with less than 8 GB of memory (Enabled).
 //   off        REFLEX_LOADARENA_WARM=0 (the session starts at START EVENT, before the fade); where the arena cannot ride at all
-//              (OpenLoadArena.Begin: REFLEX_LOADARENA_RIDE=0, a custom track, the second image unavailable) nothing is warmed; a profile
+//              (OpenLoadArena.Begin: REFLEX_LOADARENA_RIDE=0, a community custom track, the second image unavailable) nothing is warmed; a profile
 //              without a saved snapshot yet (the first session migrates it) is not warmed either.
 using System;
 using System.Diagnostics;
@@ -52,7 +52,8 @@ namespace Reflex.Port.OpenFrontEnd
         /// REFLEX_LOADARENA_WARM=0: nothing is made in the menus (the arena's session starts at START EVENT); nor on a PC with less than 8 GB
         /// of memory (the warm session keeps the second image's arena resident: about 120 MB on the developer's Mac).
         public static bool Enabled => Environment.GetEnvironmentVariable("REFLEX_LOADARENA_WARM") != "0" && (SystemInfo.systemMemorySize <= 0 || SystemInfo.systemMemorySize >= 7600)
-                                      && !Reflex.Port.Content.ReflexDataPack.Running;   // (not while PACK GAME FILES moves the library's files into archives)
+                                      && !Reflex.Port.Content.ReflexDataPack.Running   // (not while PACK GAME FILES moves the library's files into archives)
+                                      && !Reflex.Port.Options.ReflexSettings.DisableCompound;   // (OPTIONS > OPEN REFLEX > DISABLE COMPOUND: no arena to warm)
         /// Its startup snapshot is captured (the vehicle and rider are in the world): the race scene starts the ride at once.
         public bool Ready => failure == null && sim?.Open != null && sim.Open.StartupReady;
         public bool Claimed => claimed;
@@ -87,11 +88,12 @@ namespace Reflex.Port.OpenFrontEnd
             return ok;
         }
 
-        /// The test drive's spec and session key for the ride START EVENT would start now with this vehicle (selection: OpenLoadArena.Selection);
+        /// The test drive's spec and session key for the ride START EVENT would start now with this vehicle (selection: OpenLoadArena.Selection)
+        /// while this event loads (loading: the card in view; the Untamed Loading Compound's own event rides the Reflex compound, ArenaEvent);
         /// key null when it cannot be compared (no saved profile snapshot yet). specKey: what the race scene's runtime checks at Take.
-        static RxEventSpec SpecFor(ReflexWorldFiles.Garage selection, out string key, out string specKey)
+        static RxEventSpec SpecFor(ReflexWorldFiles.Garage selection, ReflexEvents.Event loading, out string key, out string specKey)
         {
-            var ev = ReflexGarage.TestDrive.EventOf("arena");   // (its key names the save: not part of the spec)
+            var ev = OpenLoadArena.ArenaEvent("arena", loading);   // (its key names the save: not part of the spec; the Untamed compound's location is)
             var garage = ReflexEventSelect.LaunchGarage(ev, selection);   // (the race scene's runtime: its AI off, no laps, this garage)
             var spec = OriginalWorldRuntime.OpenEventSpec(ev, 0, 0, 0, garage);
             specKey = SpecKey(spec, garage);
@@ -109,8 +111,9 @@ namespace Reflex.Port.OpenFrontEnd
         public static bool Due => Time.realtimeSinceStartupAsDouble >= s_nextCheck;
 
         /// The front end is idle (OpenShell.ArenaWarmUpdate): keep the arena's session warm for the ride START EVENT would start (selection:
-        /// the vehicle of the event in view). Checked once a second; a change of its key makes a new one.
-        public static void Tick(ReflexWorldFiles.Garage selection)
+        /// the vehicle of the event in view; loading: that event, the ride's compound follows it: ArenaEvent). Checked once a second; a change of
+        /// its key makes a new one.
+        public static void Tick(ReflexWorldFiles.Garage selection, ReflexEvents.Event loading = null)
         {
             double now = Time.realtimeSinceStartupAsDouble;
             if (now < s_nextCheck) return;
@@ -118,6 +121,7 @@ namespace Reflex.Port.OpenFrontEnd
             using var perf = Reflex.Port.Platform.ReflexMenuPerf.Measure("arena warm key");
             if (!Enabled || s_failures >= 2 || !OpenLoadArena.CanRide(out _)) return;
             if (s_current && s_current.claimed) return;
+            if (OpenLoadArena.SkipsArena(loading)) return;   // (the Untamed Loading Compound's own card: it loads with no compound; the warm one is kept)
             try
             {
                 if (s_image == null)
@@ -135,7 +139,7 @@ namespace Reflex.Port.OpenFrontEnd
                 }
                 if (!s_image.IsCompleted) return;
                 if (s_image.Result != null) { if (s_failures++ == 0) Debug.Log("[LoadArena] not kept warm: the core's second image: " + s_image.Result); s_failures = 2; return; }
-                var spec = SpecFor(selection, out string key, out string specKey);
+                var spec = SpecFor(selection, loading, out string key, out string specKey);
                 if (key == null) return;   // (no saved profile snapshot yet)
                 // the same ride wanted for 2 s (browsing the events' cards of other vehicles does not make and close a session for each)
                 if (key != s_wantKey) { s_wantKey = key; s_wantSince = now; }
@@ -155,11 +159,11 @@ namespace Reflex.Port.OpenFrontEnd
 
         /// START EVENT (OpenLoadArena.Begin, the second image loaded): the arena's session for this ride: the warm one when it is this ride's,
         /// else one started now. False (why) when none can be started: the race scene's runtime then starts its own (as before).
-        internal static bool Claim(ReflexWorldFiles.Garage selection, out string how)
+        internal static bool Claim(ReflexWorldFiles.Garage selection, ReflexEvents.Event loading, out string how)
         {
             try
             {
-                var spec = SpecFor(selection, out string key, out string specKey);
+                var spec = SpecFor(selection, loading, out string key, out string specKey);
                 var c = s_current;
                 if (c && !c.claimed && key != null && c.key == key && c.Failure == null)
                 {
@@ -190,8 +194,14 @@ namespace Reflex.Port.OpenFrontEnd
             w.key = key; w.specKey = specKey; w.startedAt = Time.realtimeSinceStartupAsDouble; w.backgroundAt = Reflex.Port.Platform.ReflexMenuPerf.BackgroundSeconds;
             if (claim) { w.claimed = true; w.claimedAt = w.startedAt; }
             s_current = w;
-            // what the race scene's runtime makes for the arena's ride (OriginalWorldRuntime.CreateOpen: the test drive in the second image)
-            w.sim = OpenReflexSelector.CreateOpen(ReflexInstall.Require(), spec, true, true, persistence: persistence, testDrive: true, arenaImage: true);
+            // what the race scene's runtime makes for the arena's ride (OriginalWorldRuntime.CreateOpen: the test drive in the second image, or the
+            // Untamed Loading Compound's Free Ride there: its files mounted as the race scene would bind them, the session takes them when made)
+            var compound = OpenLoadArena.UntamedCompound()?.trackMod;
+            if (compound != null && !string.Equals(spec.Location, compound.level, StringComparison.OrdinalIgnoreCase)) compound = null;
+            string boundLevel = RxCustomTrack.Level, boundFolder = RxCustomTrack.Folder;
+            if (compound != null) RxCustomTrack.Set(compound.level, compound.folder);
+            try { w.sim = OpenReflexSelector.CreateOpen(ReflexInstall.Require(), spec, true, true, persistence: persistence, testDrive: compound == null, arenaImage: true); }
+            finally { if (compound != null) RxCustomTrack.Set(boundLevel, boundFolder); }
             if (!claim) w.sim.Open?.SetBackground(true);   // (made ahead: nothing waits for it, not above the menus' threads; w-menufps)
             Debug.Log("[LoadArena] the arena's session is " + what + (selection != null ? ", vehicle " + selection.vehicleId : ", the equipped vehicle"));
         }
